@@ -1,0 +1,6 @@
+{
+  "name": "LockLyrics",
+  "description": "Time-synced lyrics for whatever music is playing in any music app, including on the lock screen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
