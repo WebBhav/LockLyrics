@@ -10,10 +10,11 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 
 object LrcLibNetworkFactory {
 
-    private const val BASE_URL = "https://lrclib.net/"
+    const val LRCLIB_BASE_URL = "https://lrclib.net/"
+    const val LRCMUX_BASE_URL = "https://api.lrcmux.dev/"
     const val USER_AGENT = "LockLyrics/1.0"
 
-    fun createApi(): LrcLibApi {
+    fun createApi(baseUrl: String = LRCLIB_BASE_URL): LrcLibApi {
         val userAgentInterceptor = Interceptor { chain ->
             val request = chain.request()
                 .newBuilder()
@@ -34,8 +35,10 @@ object LrcLibNetworkFactory {
             .addLast(KotlinJsonAdapterFactory())
             .build()
 
+        val normalizedBaseUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+
         val retrofit = Retrofit.Builder()
-            .baseUrl(BASE_URL)
+            .baseUrl(normalizedBaseUrl)
             .client(okHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()

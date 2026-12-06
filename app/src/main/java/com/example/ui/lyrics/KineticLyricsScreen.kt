@@ -1,5 +1,6 @@
 package com.example.ui.lyrics
 
+import android.os.Build
 import android.os.SystemClock
 import android.text.format.DateFormat
 import androidx.compose.animation.core.Animatable
@@ -7,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,12 +24,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -50,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -62,6 +76,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.example.R
+import com.example.data.lyrics.LyricsResult
 import com.example.data.media.PlaybackCapabilities
 import com.example.data.settings.AppSettings
 import com.example.domain.lyrics.LyricLine
@@ -74,6 +91,7 @@ import com.example.ui.theme.PlusJakartaFontFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -81,16 +99,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val OVERLAY_AUTO_HIDE_MS = 4_000L
-private const val PROMOTE_DURATION_MS = 300
-private const val CURRENT_FADE_IN_MS = 260
-private const val NEXT_WORD_FADE_IN_MS = 200
-private const val EXIT_FADE_MS = 150
-private const val EXIT_DRIFT_DP = 12f
-private const val NEXT_WORD_ALPHA = 0.45f
+private const val DEPTH_ADVANCE_DURATION_MS = 300
+private const val EXIT_PAST_VIEWER_DURATION_MS = 220
+private const val GAP_FADE_OUT_DURATION_MS = 260
+private const val EXIT_SCALE_GAIN = 0.70f // 1.0 -> 1.7
+private const val EXIT_TRANSLATE_Y_SCREEN_FRACTION = 0.10f
+private const val EXIT_MAX_BLUR_DP = 12f
+private const val EXIT_LEGACY_SCALE_Y_STRETCH = 0.45f
 
-const val SMALL_NEXT_WORD_SP = 24f
-const val NEXT_SLOT_GAP_DP = 20f
-const val LYRIC_LINE_HEIGHT_MULTIPLIER = 1.08f
+const val UPCOMING_MAX_GAP_MS = 4_000L
 const val BASELINE_X_HEIGHT_FACTOR = 0.25f
 
 data class WordSlot(
@@ -99,186 +116,93 @@ data class WordSlot(
     val text: String,
 )
 
-data class KineticLayoutMetrics(
-    val isLandscape: Boolean,
-    val lyricCenterX: Float,
-    val lyricCenterY: Float,
-    val currentBaselineY: Float,
-    val nextSlotCenterY: Float,
-    val nextSlotBaselineY: Float,
-    val clockCenterX: Float,
-    val clockCenterY: Float,
-    val clockTopY: Float,
-    val clockScale: Float,
-    val lyricAvailableWidthPx: Float,
-    val lyricFitWidthPx: Float,
-    val maxBigFontSp: Float,
-    val maxBigFontSizePx: Float,
-    val smallFontSp: Float,
-    val smallFontSizePx: Float,
+data class TimelineWord(
+    val globalIndex: Int,
+    val lineIndex: Int,
+    val wordIndex: Int,
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
 )
 
 /**
- * Pure scale helper returning the `graphicsLayer` scale used when a word rendered at [fittedBigSp]
- * is displayed in the small NEXT slot (`smallSp / fittedBigSp`), so every word in the NEXT slot
- * appears at the exact same small display size.
+ * Builds the flat, ordered word timeline for all non-instrumental lyric lines in a track so
+ * 3D word lookahead seamlessly crosses line boundaries while preserving timestamps.
  */
-fun computeNextSlotScale(
-    smallSp: Float,
-    fittedBigSp: Float,
-): Float {
-    if (smallSp <= 0f || fittedBigSp <= 0f) return 1f
-    return (smallSp / fittedBigSp).coerceIn(0.1f, 1f)
-}
-
-/**
- * Pure layout calculator for both portrait and landscape full-window dimensions:
- * - Portrait: current word centered at 50% width & 50% full window height, fixed baseline anchor
- *   `centerY + 0.25 * maxBigFontSizePx`, fixed next-word slot above at
- *   `currentLineHeight / 2 + 20 dp + smallLineHeight / 2`, clock at top center shrinking when
- *   needed so it never overlaps the next-word slot.
- * - Landscape: inset-padded width split into two equal halves; clock centered horizontally &
- *   vertically in the left half, lyrics centered horizontally in the right half on the same
- *   full-height vertical midline, shrink-to-fit width = 90% of the right half.
- */
-fun computeKineticLayout(
-    windowWidthPx: Float,
-    windowHeightPx: Float,
-    density: Float,
-    fontScale: Float = 1f,
-    insetLeftPx: Float = 0f,
-    insetTopPx: Float = 0f,
-    insetRightPx: Float = 0f,
-    insetBottomPx: Float = 0f,
-): KineticLayoutMetrics {
-    val safeW = windowWidthPx.coerceAtLeast(1f)
-    val safeH = windowHeightPx.coerceAtLeast(1f)
-    val safeDensity = density.coerceAtLeast(0.5f)
-    val spToPx = safeDensity * fontScale.coerceAtLeast(0.5f)
-    val isLandscape = safeW > safeH
-
-    val heightDp = safeH / safeDensity
-    val smallFontSp = SMALL_NEXT_WORD_SP
-    val smallFontSizePx = smallFontSp * spToPx
-    val smallLineHeightPx = smallFontSizePx * LYRIC_LINE_HEIGHT_MULTIPLIER
-    val gapPx = NEXT_SLOT_GAP_DP * safeDensity
-
-    // Natural unscaled clock dimensions (date ~19 sp + 2 dp gap + serif time ~68 sp)
-    val naturalClockHeightPx = (19f + 68f) * spToPx + 2f * safeDensity
-    val naturalClockWidthPx = 200f * spToPx
-
-    if (!isLandscape) {
-        val lyricCenterX = safeW * 0.5f
-        val lyricCenterY = safeH * 0.5f
-
-        val halfSafeWidth = minOf(
-            (lyricCenterX - insetLeftPx).coerceAtLeast(1f),
-            (safeW - insetRightPx - lyricCenterX).coerceAtLeast(1f),
+fun buildWordTimeline(
+    lines: List<LyricLine>,
+    trackDurationMs: Long = 0L,
+): List<TimelineWord> {
+    if (lines.isEmpty()) return emptyList()
+    val result = ArrayList<TimelineWord>(lines.size * 6)
+    var globalIndex = 0
+    for (lineIdx in lines.indices) {
+        val line = lines[lineIdx]
+        if (WordTimingDistributor.isInstrumentalLine(line.text)) continue
+        val nextLineStart = lines.getOrNull(lineIdx + 1)?.timeMs
+        val lineEnd = WordTimingDistributor.computeLineEndMs(
+            lineText = line.text,
+            lineStartMs = line.timeMs,
+            nextLineStartMs = nextLineStart,
+            trackDurationMs = trackDurationMs,
         )
-        val lyricAvailableWidthPx = halfSafeWidth * 2f
-        val lyricFitWidthPx = lyricAvailableWidthPx * 0.90f
-
-        val maxBigFontSp = (heightDp * 0.11f).coerceIn(72f, 96f)
-        val maxBigFontSizePx = maxBigFontSp * spToPx
-        val maxBigLineHeightPx = maxBigFontSizePx * LYRIC_LINE_HEIGHT_MULTIPLIER
-
-        val currentBaselineY = lyricCenterY + BASELINE_X_HEIGHT_FACTOR * maxBigFontSizePx
-        val nextSlotOffsetPx = (maxBigLineHeightPx * 0.5f) + gapPx + (smallLineHeightPx * 0.5f)
-        val nextSlotCenterY = lyricCenterY - nextSlotOffsetPx
-        val nextSlotBaselineY = nextSlotCenterY + BASELINE_X_HEIGHT_FACTOR * smallFontSizePx
-
-        // Keep clock at top center; shrink clock rather than moving the word on short screens
-        val nextSlotTopY = nextSlotCenterY - (smallLineHeightPx * 0.5f)
-        val clearancePx = 16f * safeDensity
-        val preferredClockTopY = insetTopPx + 18f * safeDensity
-        val maxClockBottomY = (nextSlotTopY - clearancePx).coerceAtLeast(insetTopPx + 24f * safeDensity)
-        val clockTopY = preferredClockTopY.coerceAtMost(
-            (maxClockBottomY - 36f * safeDensity).coerceAtLeast(insetTopPx)
+        val words = WordTimingDistributor.distributeWords(
+            lineText = line.text,
+            lineStartMs = line.timeMs,
+            lineEndMs = lineEnd,
         )
-        val availableClockHeightPx = (maxClockBottomY - clockTopY).coerceAtLeast(24f * safeDensity)
-        val clockScale = (availableClockHeightPx / naturalClockHeightPx).coerceIn(0.40f, 1.0f)
-        val clockCenterY = clockTopY + (naturalClockHeightPx * clockScale * 0.5f)
-
-        return KineticLayoutMetrics(
-            isLandscape = false,
-            lyricCenterX = lyricCenterX,
-            lyricCenterY = lyricCenterY,
-            currentBaselineY = currentBaselineY,
-            nextSlotCenterY = nextSlotCenterY,
-            nextSlotBaselineY = nextSlotBaselineY,
-            clockCenterX = safeW * 0.5f,
-            clockCenterY = clockCenterY,
-            clockTopY = clockTopY,
-            clockScale = clockScale,
-            lyricAvailableWidthPx = lyricAvailableWidthPx,
-            lyricFitWidthPx = lyricFitWidthPx,
-            maxBigFontSp = maxBigFontSp,
-            maxBigFontSizePx = maxBigFontSizePx,
-            smallFontSp = smallFontSp,
-            smallFontSizePx = smallFontSizePx,
-        )
-    } else {
-        // Landscape: split inset-padded content area into two equal halves on the same midline
-        val safeLeft = insetLeftPx.coerceIn(0f, safeW * 0.4f)
-        val safeRight = (safeW - insetRightPx).coerceIn(safeLeft + 2f, safeW)
-        val halfWidth = (safeRight - safeLeft) * 0.5f
-
-        val clockCenterX = safeLeft + halfWidth * 0.5f
-        val lyricCenterX = safeLeft + halfWidth * 1.5f
-        val midlineY = safeH * 0.5f
-
-        val lyricAvailableWidthPx = halfWidth
-        val lyricFitWidthPx = halfWidth * 0.90f
-
-        val topSpaceAboveMidlinePx = (midlineY - insetTopPx - 8f * safeDensity)
-            .coerceAtLeast(48f * safeDensity)
-        val maxLineHeightFromTop = ((topSpaceAboveMidlinePx - gapPx - smallLineHeightPx) * 2f)
-            .coerceAtLeast(36f * spToPx)
-        val maxSpFromTop = maxLineHeightFromTop / (LYRIC_LINE_HEIGHT_MULTIPLIER * spToPx)
-        val maxBigFontSp = (heightDp * 0.22f)
-            .coerceIn(56f, 88f)
-            .coerceAtMost(maxSpFromTop.coerceAtLeast(36f))
-        val maxBigFontSizePx = maxBigFontSp * spToPx
-        val maxBigLineHeightPx = maxBigFontSizePx * LYRIC_LINE_HEIGHT_MULTIPLIER
-
-        val currentBaselineY = midlineY + BASELINE_X_HEIGHT_FACTOR * maxBigFontSizePx
-        val nextSlotOffsetPx = (maxBigLineHeightPx * 0.5f) + gapPx + (smallLineHeightPx * 0.5f)
-        val nextSlotCenterY = midlineY - nextSlotOffsetPx
-        val nextSlotBaselineY = nextSlotCenterY + BASELINE_X_HEIGHT_FACTOR * smallFontSizePx
-
-        val safeVerticalH = (safeH - insetTopPx - insetBottomPx).coerceAtLeast(48f * safeDensity)
-        val scaleByWidth = (halfWidth * 0.85f) / naturalClockWidthPx
-        val scaleByHeight = (safeVerticalH * 0.70f) / naturalClockHeightPx
-        val clockScale = minOf(scaleByWidth, scaleByHeight).coerceIn(0.45f, 1.0f)
-        val clockTopY = midlineY - (naturalClockHeightPx * clockScale * 0.5f)
-
-        return KineticLayoutMetrics(
-            isLandscape = true,
-            lyricCenterX = lyricCenterX,
-            lyricCenterY = midlineY,
-            currentBaselineY = currentBaselineY,
-            nextSlotCenterY = nextSlotCenterY,
-            nextSlotBaselineY = nextSlotBaselineY,
-            clockCenterX = clockCenterX,
-            clockCenterY = midlineY,
-            clockTopY = clockTopY,
-            clockScale = clockScale,
-            lyricAvailableWidthPx = lyricAvailableWidthPx,
-            lyricFitWidthPx = lyricFitWidthPx,
-            maxBigFontSp = maxBigFontSp,
-            maxBigFontSizePx = maxBigFontSizePx,
-            smallFontSp = smallFontSp,
-            smallFontSizePx = smallFontSizePx,
-        )
+        for (word in words) {
+            result.add(
+                TimelineWord(
+                    globalIndex = globalIndex++,
+                    lineIndex = lineIdx,
+                    wordIndex = word.index,
+                    text = word.text,
+                    startMs = word.startMs,
+                    endMs = word.endMs,
+                )
+            )
+        }
     }
+    return result
 }
 
 /**
- * Selects the exact next cleaned word that will appear after the currently active word:
- * - Middle of a line: the next word in [activeTimedWords].
- * - Last word of a line: the first cleaned word of the immediately following lyric line,
- *   unless an instrumental gap or instrumental marker line separates them.
- * - End of song, instrumental gap, or inactive state: returns `null`.
+ * Pure selector returning the currently active word at index 0 (depth 0) followed by up to
+ * [upcomingCount] upcoming words from [wordTimeline].
+ * - Continues seamlessly across consecutive lyric lines.
+ * - Stops before any instrumental gap exceeding [maxGapMs] (default 4 s) or any skipped
+ *   instrumental marker line (`candidate.lineIndex > prev.lineIndex + 1`).
+ * - Returns fewer words when fewer remain before the end of the song or a gap.
+ */
+fun visibleWords(
+    currentIndex: Int,
+    upcomingCount: Int,
+    wordTimeline: List<TimelineWord>,
+    maxGapMs: Long = UPCOMING_MAX_GAP_MS,
+): List<TimelineWord> {
+    if (currentIndex !in wordTimeline.indices) return emptyList()
+    val safeUpcoming = upcomingCount.coerceAtLeast(0)
+    val result = ArrayList<TimelineWord>(1 + safeUpcoming)
+    result.add(wordTimeline[currentIndex])
+
+    var previous = wordTimeline[currentIndex]
+    for (step in 1..safeUpcoming) {
+        val candidate = wordTimeline.getOrNull(currentIndex + step) ?: break
+        val skippedLine = candidate.lineIndex > previous.lineIndex + 1
+        val gapMs = candidate.startMs - previous.endMs
+        if (skippedLine || gapMs > maxGapMs) {
+            break
+        }
+        result.add(candidate)
+        previous = candidate
+    }
+    return result
+}
+
+/**
+ * Selects the exact next cleaned word that will appear after the currently active word.
+ * Kept for backwards compatibility with existing unit tests.
  */
 fun selectNextWord(
     lines: List<LyricLine>,
@@ -290,7 +214,6 @@ fun selectNextWord(
     if (activeLineIndex !in lines.indices) return null
     if (activeWordIndex !in activeTimedWords.indices) return null
 
-    // Middle of the current line: next cleaned word in the same line
     val nextInLine = activeTimedWords.getOrNull(activeWordIndex + 1)
     if (nextInLine != null) {
         return WordSlot(
@@ -300,7 +223,6 @@ fun selectNextWord(
         )
     }
 
-    // Last word of the current line: look ahead to the next line
     val nextLineIndex = activeLineIndex + 1
     val nextLine = lines.getOrNull(nextLineIndex) ?: return null
 
@@ -335,32 +257,15 @@ fun selectNextWord(
     )
 }
 
-private fun computeLineGlobalWordOffsets(lines: List<LyricLine>): IntArray {
-    val offsets = IntArray(lines.size)
-    var running = 0
-    for (i in lines.indices) {
-        offsets[i] = running
-        val text = lines[i].text
-        if (!WordTimingDistributor.isInstrumentalLine(text)) {
-            running += WordTimingDistributor.distributeWords(
-                lineText = text,
-                lineStartMs = 0L,
-                lineEndMs = 1_000L,
-            ).size
-        }
-    }
-    return offsets
-}
-
 private data class GlobalWord(
     val globalIndex: Int,
     val text: String,
 )
 
-private enum class WordSlotRole {
-    NEXT,
-    CURRENT,
-    GONE,
+private sealed interface FlowWordRole {
+    data class Active(val depth: Int) : FlowWordRole
+    data object ExitingPastViewer : FlowWordRole
+    data object FadingOutGap : FlowWordRole
 }
 
 private enum class WordTransitionMode {
@@ -368,12 +273,13 @@ private enum class WordTransitionMode {
     SNAP,
 }
 
-private data class StageWordItem(
+private data class FlowWordItem(
     val trackGeneration: Int,
     val globalWordIndex: Int,
     val text: String,
-    val role: WordSlotRole,
+    val role: FlowWordRole,
     val transitionMode: WordTransitionMode,
+    val enterStartDepth: Float,
     val snapToken: Int = 0,
 )
 
@@ -392,150 +298,138 @@ private class TrackGenerationHolder {
     }
 }
 
-private class StageReconciler {
-    private var items: List<StageWordItem> = emptyList()
+private class WordFlow3DReconciler {
+    private var items: List<FlowWordItem> = emptyList()
     private var prevTrackGeneration: Int = -1
+    private var prevOffsetMs: Int? = null
     private var prevCurrentGlobalIndex: Int? = null
-    private var prevNextGlobalIndex: Int? = null
+    private var prevVisibleIndices: List<Int> = emptyList()
     private var snapCounter: Int = 0
 
     fun reconcile(
         trackGeneration: Int,
-        currentWord: GlobalWord?,
-        nextWord: GlobalWord?,
-    ): List<StageWordItem> {
-        val currentIdx = currentWord?.globalIndex
-        val nextIdx = nextWord?.globalIndex
+        offsetMs: Int,
+        visibleWords: List<GlobalWord>,
+        visibleSlotCount: Int,
+    ): List<FlowWordItem> {
+        val currentIdx = visibleWords.firstOrNull()?.globalIndex
+        val visibleIndices = visibleWords.map { it.globalIndex }
 
         if (
             prevTrackGeneration == trackGeneration &&
+            prevOffsetMs == offsetMs &&
             prevCurrentGlobalIndex == currentIdx &&
-            prevNextGlobalIndex == nextIdx
+            prevVisibleIndices == visibleIndices
         ) {
             return items
         }
 
-        val trackChanged = prevTrackGeneration != -1 && prevTrackGeneration != trackGeneration
+        val isInitialComposition = prevTrackGeneration == -1
+        val trackChanged = !isInitialComposition && prevTrackGeneration != trackGeneration
+        val offsetChanged = prevOffsetMs != null && prevOffsetMs != offsetMs
         val oldCurr = prevCurrentGlobalIndex
-        val isWordJump = trackChanged || (
+        val isWordJump = isInitialComposition || trackChanged || offsetChanged || (
             oldCurr != null &&
                 currentIdx != null &&
                 currentIdx != oldCurr &&
                 currentIdx != oldCurr + 1
             )
+        val returningFromGap = !isWordJump && oldCurr == null && currentIdx != null
 
         items = if (isWordJump) {
             snapCounter++
             val token = snapCounter
-            buildList {
-                if (currentWord != null) {
-                    add(
-                        StageWordItem(
-                            trackGeneration = trackGeneration,
-                            globalWordIndex = currentWord.globalIndex,
-                            text = currentWord.text,
-                            role = WordSlotRole.CURRENT,
-                            transitionMode = WordTransitionMode.SNAP,
-                            snapToken = token,
-                        )
-                    )
-                }
-                if (nextWord != null && nextWord.globalIndex != currentWord?.globalIndex) {
-                    add(
-                        StageWordItem(
-                            trackGeneration = trackGeneration,
-                            globalWordIndex = nextWord.globalIndex,
-                            text = nextWord.text,
-                            role = WordSlotRole.NEXT,
-                            transitionMode = WordTransitionMode.SNAP,
-                            snapToken = token,
-                        )
-                    )
-                }
+            visibleWords.mapIndexed { depthIdx, word ->
+                FlowWordItem(
+                    trackGeneration = trackGeneration,
+                    globalWordIndex = word.globalIndex,
+                    text = word.text,
+                    role = FlowWordRole.Active(depth = depthIdx),
+                    transitionMode = WordTransitionMode.SNAP,
+                    enterStartDepth = depthIdx.toFloat(),
+                    snapToken = token,
+                )
             }
         } else {
-            val retainedGone = items.filter {
+            val activeIndices = HashSet<Int>(visibleWords.size).apply {
+                for (w in visibleWords) add(w.globalIndex)
+            }
+            val existingByIndex = items
+                .filter { it.trackGeneration == trackGeneration }
+                .associateBy { it.globalWordIndex }
+
+            val retainedLeaving = items.filter {
                 it.trackGeneration == trackGeneration &&
-                    it.role == WordSlotRole.GONE &&
-                    it.globalWordIndex != currentIdx &&
-                    it.globalWordIndex != nextIdx
-            }
-            val existingCurrent = items.find {
-                it.trackGeneration == trackGeneration && it.role == WordSlotRole.CURRENT
-            }
-            val existingNext = items.find {
-                it.trackGeneration == trackGeneration && it.role == WordSlotRole.NEXT
+                    (it.role == FlowWordRole.ExitingPastViewer || it.role == FlowWordRole.FadingOutGap) &&
+                    it.globalWordIndex !in activeIndices
             }
 
             buildList {
-                addAll(retainedGone)
+                addAll(retainedLeaving)
 
-                // Old current word becomes GONE if current word changed or a gap started
-                if (existingCurrent != null && existingCurrent.globalWordIndex != currentIdx) {
+                // Previously active words that are no longer visible either fly past the viewer
+                // (depth 0 advancing to next word) or fade out together (instrumental gap / trim).
+                for (prior in items) {
+                    if (prior.trackGeneration != trackGeneration) continue
+                    val priorRole = prior.role
+                    if (priorRole !is FlowWordRole.Active) continue
+                    if (prior.globalWordIndex in activeIndices) continue
+
+                    val nextRole = if (currentIdx != null && priorRole.depth == 0) {
+                        FlowWordRole.ExitingPastViewer
+                    } else {
+                        FlowWordRole.FadingOutGap
+                    }
                     add(
-                        existingCurrent.copy(
-                            role = WordSlotRole.GONE,
+                        prior.copy(
+                            role = nextRole,
                             transitionMode = WordTransitionMode.ANIMATE,
                         )
                     )
                 }
 
-                // Current word: reuse existing CURRENT or promote existing NEXT as ONE element
-                if (currentWord != null) {
-                    val reused = when {
-                        existingCurrent?.globalWordIndex == currentWord.globalIndex -> {
-                            existingCurrent.copy(text = currentWord.text)
-                        }
-                        existingNext?.globalWordIndex == currentWord.globalIndex -> {
-                            existingNext.copy(
-                                text = currentWord.text,
-                                role = WordSlotRole.CURRENT,
-                                transitionMode = WordTransitionMode.ANIMATE,
-                            )
-                        }
-                        else -> {
-                            // First word after start or instrumental gap: fade in directly at CURRENT
-                            StageWordItem(
-                                trackGeneration = trackGeneration,
-                                globalWordIndex = currentWord.globalIndex,
-                                text = currentWord.text,
-                                role = WordSlotRole.CURRENT,
-                                transitionMode = WordTransitionMode.ANIMATE,
-                            )
-                        }
-                    }
-                    add(reused)
-                }
-
-                // Next word: reuse if unchanged, otherwise fade in smoothly in the NEXT slot
-                if (nextWord != null && nextWord.globalIndex != currentWord?.globalIndex) {
-                    val reusedNext = if (existingNext?.globalWordIndex == nextWord.globalIndex) {
-                        existingNext.copy(text = nextWord.text)
-                    } else {
-                        StageWordItem(
-                            trackGeneration = trackGeneration,
-                            globalWordIndex = nextWord.globalIndex,
-                            text = nextWord.text,
-                            role = WordSlotRole.NEXT,
+                // Active depth-ordered words: reuse existing element as ONE continuous element
+                visibleWords.forEachIndexed { depthIdx, word ->
+                    val prior = existingByIndex[word.globalIndex]
+                    val targetRole = FlowWordRole.Active(depth = depthIdx)
+                    val nextItem = if (prior != null && prior.role is FlowWordRole.Active) {
+                        prior.copy(
+                            text = word.text,
+                            role = targetRole,
                             transitionMode = WordTransitionMode.ANIMATE,
                         )
+                    } else {
+                        val startDepth = if (returningFromGap) {
+                            (depthIdx + 1.5f).coerceAtLeast(visibleSlotCount.toFloat())
+                        } else {
+                            maxOf(depthIdx + 1f, visibleSlotCount.toFloat())
+                        }
+                        FlowWordItem(
+                            trackGeneration = trackGeneration,
+                            globalWordIndex = word.globalIndex,
+                            text = word.text,
+                            role = targetRole,
+                            transitionMode = WordTransitionMode.ANIMATE,
+                            enterStartDepth = startDepth,
+                        )
                     }
-                    add(reusedNext)
+                    add(nextItem)
                 }
             }
         }
 
         prevTrackGeneration = trackGeneration
+        prevOffsetMs = offsetMs
         prevCurrentGlobalIndex = currentIdx
-        prevNextGlobalIndex = nextIdx
+        prevVisibleIndices = visibleIndices
         return items
     }
 
-    fun removeGone(trackGeneration: Int, globalWordIndex: Int): Boolean {
+    fun removeFinished(trackGeneration: Int, globalWordIndex: Int): Boolean {
         val filtered = items.filterNot {
             it.trackGeneration == trackGeneration &&
                 it.globalWordIndex == globalWordIndex &&
-                it.role == WordSlotRole.GONE
+                (it.role == FlowWordRole.ExitingPastViewer || it.role == FlowWordRole.FadingOutGap)
         }
         if (filtered.size == items.size) return false
         items = filtered
@@ -544,14 +438,13 @@ private class StageReconciler {
 }
 
 /**
- * Full-screen word-by-word lyrics experience shared by LockScreenLyricsActivity and in-app preview:
+ * Full-screen 3D word-flow lyrics experience shared by LockScreenLyricsActivity and in-app preview:
  * - Blurred album-art background with palette colors, slow drift, vignette + rotating edge glow
- * - Portrait: clock at top center (shrinking if screen is short); current word centered at 50% of
- *   the full window height on a fixed baseline anchor; single next word above at a fixed offset
- * - Landscape: equal left/right halves on the same full-height midline — clock in the left half,
- *   lyrics in the right half (shrink-to-fit = 90% of right half)
- * - Continuous single-element word transitions keyed by global word index (no blur-in, zero
- *   text re-layout during animation, instant snap on seek/skip/offset jumps)
+ * - Portrait: clock at top center; vanishing point at `(laneCenterX, clockBottomY + 12 dp)`
+ * - Landscape: equal left/right halves — clock centered in the left half, 3D lyrics in the right half
+ * - Multiple bold white glowing words flying forward from the vanishing point along continuous depth `d`
+ *   with deterministic horizontal lane stagger, subtle 3D rotationX tilt, smooth 220 ms past-viewer exit,
+ *   optional radial speed lines, and optional low-pass filtered tilt parallax.
  */
 @Composable
 fun KineticLyricsScreen(
@@ -560,11 +453,15 @@ fun KineticLyricsScreen(
     controlActions: LyricsControlActions,
     edgeGlowEnabled: Boolean,
     cornerRadiusDp: Float = AppSettings.DEFAULT_CORNER_RADIUS_DP,
+    wordsOnScreen: Int = AppSettings.DEFAULT_WORDS_ON_SCREEN,
+    speedLinesEnabled: Boolean = false,
+    tiltParallaxEnabled: Boolean = false,
     modifier: Modifier = Modifier,
     applySafeDrawingInsets: Boolean = true,
 ) {
     val nowPlaying = syncState.nowPlaying
     val paletteColors = rememberAlbumPaletteColors(nowPlaying.albumArt)
+    val tiltOffsetState = rememberTiltParallax(enabled = tiltParallaxEnabled)
 
     // Tap-to-reveal overlay state (auto-hides after 4 s of inactivity)
     var controlsVisible by remember { mutableStateOf(false) }
@@ -576,7 +473,7 @@ fun KineticLyricsScreen(
         controlsVisible = false
     }
 
-    // Sub-frame live position interpolation while playing for crisp word transitions
+    // Sub-frame live position interpolation on SyncEngine's clock while playing; freezes on pause
     var liveEffectivePositionMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(
@@ -613,8 +510,8 @@ fun KineticLyricsScreen(
     }
 
     // SyncState.lines are already sanitized via LyricSanitizer in SyncEngine
-    val lineGlobalOffsets = remember(syncState.lines) {
-        computeLineGlobalWordOffsets(syncState.lines)
+    val wordTimeline = remember(syncState.lines, nowPlaying.durationMs) {
+        buildWordTimeline(syncState.lines, nowPlaying.durationMs)
     }
 
     val timedWords = remember(syncState.lines, activeLineIndex, nowPlaying.durationMs) {
@@ -641,42 +538,20 @@ fun KineticLyricsScreen(
         activeLineIndex >= 0 &&
         activeWordIndex in timedWords.indices
     val showPlainFallback = !syncState.isSynced && syncState.isPlainOnly && nowPlaying.hasTrack
+    val showRetryPrompt = !syncState.isSynced &&
+        !syncState.isPlainOnly &&
+        nowPlaying.hasTrack &&
+        controlActions.onRetryLyrics != null &&
+        (syncState.lyricsResult is LyricsResult.NotFound || syncState.lyricsResult is LyricsResult.Error)
 
-    val currentWordSlot = if (hasActiveSyncedWord) {
-        val word = timedWords[activeWordIndex]
-        WordSlot(lineIndex = activeLineIndex, wordIndex = word.index, text = word.text)
-    } else {
-        null
-    }
-
-    val nextWordSlot = remember(
-        syncState.lines,
-        activeLineIndex,
-        timedWords,
-        activeWordIndex,
-        nowPlaying.durationMs,
-        hasActiveSyncedWord,
-    ) {
+    val currentTimelineIndex = remember(wordTimeline, activeLineIndex, activeWordIndex, hasActiveSyncedWord) {
         if (!hasActiveSyncedWord) {
-            null
+            -1
         } else {
-            selectNextWord(
-                lines = syncState.lines,
-                activeLineIndex = activeLineIndex,
-                activeTimedWords = timedWords,
-                activeWordIndex = activeWordIndex,
-                trackDurationMs = nowPlaying.durationMs,
-            )
+            wordTimeline.indexOfFirst {
+                it.lineIndex == activeLineIndex && it.wordIndex == activeWordIndex
+            }
         }
-    }
-
-    val currentGlobalWord = currentWordSlot?.let { slot ->
-        val base = lineGlobalOffsets.getOrNull(slot.lineIndex) ?: 0
-        GlobalWord(globalIndex = base + slot.wordIndex, text = slot.text)
-    }
-    val nextGlobalWord = nextWordSlot?.let { slot ->
-        val base = lineGlobalOffsets.getOrNull(slot.lineIndex) ?: 0
-        GlobalWord(globalIndex = base + slot.wordIndex, text = slot.text)
     }
 
     // Track generation changes on song change or lyrics reload so keys never collide across tracks
@@ -721,15 +596,17 @@ fun KineticLyricsScreen(
             constraints.maxHeight,
             density.density,
             density.fontScale,
+            wordsOnScreen,
             insetLeftPx,
             insetTopPx,
             insetRightPx,
             insetBottomPx,
         ) {
-            computeKineticLayout(
+            computeWordFlow3DLayout(
                 windowWidthPx = constraints.maxWidth.toFloat(),
                 windowHeightPx = constraints.maxHeight.toFloat(),
                 density = density.density,
+                requestedWordsOnScreen = wordsOnScreen,
                 fontScale = density.fontScale,
                 insetLeftPx = insetLeftPx,
                 insetTopPx = insetTopPx,
@@ -738,11 +615,38 @@ fun KineticLyricsScreen(
             )
         }
 
+        val visibleTimelineWords = remember(currentTimelineIndex, layout.visibleWordCount, wordTimeline) {
+            visibleWords(
+                currentIndex = currentTimelineIndex,
+                upcomingCount = (layout.visibleWordCount - 1).coerceAtLeast(0),
+                wordTimeline = wordTimeline,
+                maxGapMs = UPCOMING_MAX_GAP_MS,
+            )
+        }
+
+        val visibleGlobalWords = remember(visibleTimelineWords) {
+            visibleTimelineWords.map {
+                GlobalWord(globalIndex = it.globalIndex, text = it.text)
+            }
+        }
+        val currentGlobalIndex = visibleGlobalWords.firstOrNull()?.globalIndex ?: -1
+
         // Layer 1: Blurred album art + Palette animated gradient + vignette
         KineticPaletteBackdrop(
             albumArt = nowPlaying.albumArt,
             paletteColors = paletteColors,
         )
+
+        // Optional Layer 1.5: Preallocated radial speed lines (draws nothing when disabled)
+        if (speedLinesEnabled && !showPlainFallback && !showRetryPrompt) {
+            SpeedLinesOverlay(
+                enabled = true,
+                isPlaying = nowPlaying.isPlaying,
+                wordTriggerKey = currentGlobalIndex,
+                vanishingPointX = layout.vanishingPointX,
+                vanishingPointY = layout.vanishingPointY,
+            )
+        }
 
         // Layer 2: Clock positioned by portrait (top center) or landscape (left half center)
         Layout(
@@ -770,50 +674,86 @@ fun KineticLyricsScreen(
             }
         }
 
-        // Layer 3: Continuous word stage (never re-created on rotation) or plain lyrics fallback
-        if (showPlainFallback) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = plainFallbackAlpha }
-                    .testTag("lyric_region"),
-            ) {
-                val topPadDp = with(density) {
-                    if (layout.isLandscape) {
-                        insetTopPx.toDp() + 16.dp
-                    } else {
-                        (layout.clockCenterY + 56f * density.density).toDp()
-                    }
-                }
-                val startPadDp = with(density) {
-                    if (layout.isLandscape) {
-                        (layout.lyricCenterX - layout.lyricAvailableWidthPx * 0.5f).toDp() + 16.dp
-                    } else {
-                        insetLeftPx.toDp() + 24.dp
-                    }
-                }
-                val endPadDp = with(density) { insetRightPx.toDp() + 24.dp }
-                val bottomPadDp = with(density) { insetBottomPx.toDp() + 16.dp }
-
-                KineticPlainFallback(
-                    lines = syncState.plainLines,
+        // Layer 3: 3D depth word flow, plain lyrics fallback, or unobtrusive Retry prompt
+        when {
+            showPlainFallback -> {
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(
-                            start = startPadDp,
-                            top = topPadDp,
-                            end = endPadDp,
-                            bottom = bottomPadDp,
-                        ),
+                        .graphicsLayer { alpha = plainFallbackAlpha }
+                        .testTag("lyric_region"),
+                ) {
+                    val topPadDp = with(density) {
+                        if (layout.isLandscape) {
+                            insetTopPx.toDp() + 16.dp
+                        } else {
+                            (layout.clockBottomY + 16f * density.density).toDp()
+                        }
+                    }
+                    val startPadDp = with(density) {
+                        if (layout.isLandscape) {
+                            layout.lyricAreaLeftPx.toDp() + 16.dp
+                        } else {
+                            insetLeftPx.toDp() + 24.dp
+                        }
+                    }
+                    val endPadDp = with(density) { insetRightPx.toDp() + 24.dp }
+                    val bottomPadDp = with(density) { insetBottomPx.toDp() + 16.dp }
+
+                    KineticPlainFallback(
+                        lines = syncState.plainLines,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = startPadDp,
+                                top = topPadDp,
+                                end = endPadDp,
+                                bottom = bottomPadDp,
+                            ),
+                    )
+                }
+            }
+
+            showRetryPrompt -> {
+                val retryAction = controlActions.onRetryLyrics
+                Layout(
+                    content = {
+                        KineticRetryLyricsPrompt(
+                            lyricsResult = syncState.lyricsResult,
+                            onRetryLyrics = { retryAction.invoke() },
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("lyric_region"),
+                ) { measurables, boxConstraints ->
+                    val maxW = layout.lyricFitWidthPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurables[0].measure(
+                        Constraints(
+                            minWidth = 0,
+                            maxWidth = maxW,
+                            minHeight = 0,
+                            maxHeight = boxConstraints.maxHeight,
+                        )
+                    )
+                    val x = (layout.laneCenterX - placeable.width * 0.5f).roundToInt()
+                    val y = (layout.restY - placeable.height * 0.5f).roundToInt()
+                    layout(boxConstraints.maxWidth, boxConstraints.maxHeight) {
+                        placeable.placeRelative(x, y)
+                    }
+                }
+            }
+
+            else -> {
+                WordFlow3DStage(
+                    trackGeneration = trackGeneration,
+                    offsetMs = syncState.offsetMs,
+                    isPlaying = nowPlaying.isPlaying,
+                    visibleWords = visibleGlobalWords,
+                    layout = layout,
+                    tiltOffsetState = tiltOffsetState,
                 )
             }
-        } else {
-            ContinuousWordStage(
-                trackGeneration = trackGeneration,
-                currentWord = currentGlobalWord,
-                nextWord = nextGlobalWord,
-                layout = layout,
-            )
         }
 
         // Layer 4: Tap-to-reveal translucent controls (hidden by default)
@@ -835,6 +775,70 @@ fun KineticLyricsScreen(
             cornerRadiusDp = cornerRadiusDp,
             tintColor = paletteColors.tintWhite,
         )
+    }
+}
+
+@Composable
+private fun KineticRetryLyricsPrompt(
+    lyricsResult: LyricsResult,
+    onRetryLyrics: () -> Unit,
+) {
+    val message = when (lyricsResult) {
+        is LyricsResult.NotFound -> {
+            if (lyricsResult.instrumental) {
+                stringResource(R.string.lyrics_status_instrumental)
+            } else {
+                stringResource(R.string.lyrics_not_found_title)
+            }
+        }
+        is LyricsResult.Error -> lyricsResult.message
+        else -> ""
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (message.isNotBlank()) {
+            Text(
+                text = message,
+                fontFamily = PlusJakartaFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                color = Color.White.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+            )
+        }
+        Surface(
+            onClick = onRetryLyrics,
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("kinetic_retry_lyrics_button"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_retry_lyrics),
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = Color.White,
+                )
+            }
+        }
     }
 }
 
@@ -903,26 +907,29 @@ private fun LockScreenClockBand(
 }
 
 /**
- * Manages the active set of word elements keyed by `(trackGeneration, globalWordIndex)` so each
- * word is ONE continuous element that moves from NEXT -> CURRENT -> GONE without recreation.
- * Snaps cleanly when seeking, skipping, or changing offset by more than one word.
+ * Manages the active set of 3D word elements keyed by `(trackGeneration, globalWordIndex)` so each
+ * word is ONE continuous element flowing along continuous depth `d` from the vanishing point
+ * toward the viewer (`far -> ... -> 2 -> 1 -> 0 -> exit past viewer`).
  */
 @Composable
-private fun ContinuousWordStage(
+private fun WordFlow3DStage(
     trackGeneration: Int,
-    currentWord: GlobalWord?,
-    nextWord: GlobalWord?,
-    layout: KineticLayoutMetrics,
+    offsetMs: Int,
+    isPlaying: Boolean,
+    visibleWords: List<GlobalWord>,
+    layout: WordFlow3DLayoutMetrics,
+    tiltOffsetState: State<Offset>,
 ) {
-    val reconciler = remember { StageReconciler() }
+    val reconciler = remember { WordFlow3DReconciler() }
     var removalTick by remember { mutableIntStateOf(0) }
     @Suppress("UNUSED_VARIABLE")
     val observedTick = removalTick
 
     val stageItems = reconciler.reconcile(
         trackGeneration = trackGeneration,
-        currentWord = currentWord,
-        nextWord = nextWord,
+        offsetMs = offsetMs,
+        visibleWords = visibleWords,
+        visibleSlotCount = layout.visibleWordCount,
     )
 
     Box(
@@ -931,12 +938,20 @@ private fun ContinuousWordStage(
             .testTag("lyric_region"),
     ) {
         for (item in stageItems) {
+            val zOrder = when (val role = item.role) {
+                is FlowWordRole.Active -> 10f - role.depth.toFloat()
+                FlowWordRole.FadingOutGap -> 5f
+                FlowWordRole.ExitingPastViewer -> 20f
+            }
             key(item.trackGeneration, item.globalWordIndex) {
-                ContinuousWordElement(
+                WordFlow3DElement(
                     item = item,
+                    isPlaying = isPlaying,
                     layout = layout,
-                    onGoneFinished = { finishedGen, finishedGlobalIndex ->
-                        if (reconciler.removeGone(finishedGen, finishedGlobalIndex)) {
+                    tiltOffsetState = tiltOffsetState,
+                    modifier = Modifier.zIndex(zOrder),
+                    onExitFinished = { finishedGen, finishedGlobalIndex ->
+                        if (reconciler.removeFinished(finishedGen, finishedGlobalIndex)) {
                             removalTick++
                         }
                     },
@@ -947,22 +962,26 @@ private fun ContinuousWordStage(
 }
 
 /**
- * Renders ONE lyric word at its fitted big size (with `includeFontPadding = false` and
- * `LineHeightStyle(Alignment.Center, Trim.Both)`) anchored by its typographic baseline, and drives
- * slot position, scale, alpha, and glow strength purely via `graphicsLayer` so text is never
- * re-laid-out during animation.
+ * Renders ONE word once at its fitted big ExtraBold white glowing size, and projects its continuous
+ * depth `d`, horizontal lane stagger, perspective scale, rotationX tilt, alpha, tilt parallax, and
+ * past-viewer exit purely through `graphicsLayer` (plus API 31+ vertical blur smear on exit) with
+ * zero text re-layout during animation.
  */
 @Composable
-private fun ContinuousWordElement(
-    item: StageWordItem,
-    layout: KineticLayoutMetrics,
-    onGoneFinished: (trackGeneration: Int, globalWordIndex: Int) -> Unit,
+private fun WordFlow3DElement(
+    item: FlowWordItem,
+    isPlaying: Boolean,
+    layout: WordFlow3DLayoutMetrics,
+    tiltOffsetState: State<Offset>,
+    onExitFinished: (trackGeneration: Int, globalWordIndex: Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val exitDriftTargetPx = with(density) { EXIT_DRIFT_DP.dp.toPx() }
+    val densityValue = density.density
+    val maxParallaxPx = with(density) { TILT_PARALLAX_MAX_DP.dp.toPx() }
 
-    val baseCrispStyle = remember {
+    val baseGlowStyle = remember {
         TextStyle(
             fontFamily = OutfitFontFamily,
             fontWeight = FontWeight.ExtraBold,
@@ -973,51 +992,6 @@ private fun ContinuousWordElement(
                 alignment = LineHeightStyle.Alignment.Center,
                 trim = LineHeightStyle.Trim.Both,
             ),
-        )
-    }
-
-    // Measure once per word + width budget so single-line text fits inside 90% width
-    val fittedBigSp: Float = remember(item.text, layout.lyricFitWidthPx, layout.maxBigFontSp) {
-        val maxSp = layout.maxBigFontSp
-        val minSp = 22f
-        val targetWidthPx = layout.lyricFitWidthPx.coerceAtLeast(32f)
-        val probe = textMeasurer.measure(
-            text = item.text,
-            style = baseCrispStyle.copy(fontSize = maxSp.sp),
-            maxLines = 1,
-            softWrap = false,
-            constraints = Constraints(maxWidth = Constraints.Infinity),
-        )
-        val measuredWidth = probe.size.width.toFloat()
-        if (measuredWidth <= targetWidthPx || measuredWidth <= 1f) {
-            maxSp
-        } else {
-            val scaledSp = (maxSp * (targetWidthPx / measuredWidth)).coerceIn(minSp, maxSp)
-            val verify = textMeasurer.measure(
-                text = item.text,
-                style = baseCrispStyle.copy(fontSize = scaledSp.sp),
-                maxLines = 1,
-                softWrap = false,
-                constraints = Constraints(maxWidth = Constraints.Infinity),
-            )
-            if (verify.size.width.toFloat() > targetWidthPx) {
-                (scaledSp * (targetWidthPx / verify.size.width.toFloat())).coerceIn(minSp, maxSp)
-            } else {
-                scaledSp
-            }
-        }
-    }
-
-    val crispStyle = remember(fittedBigSp) {
-        baseCrispStyle.copy(
-            fontSize = fittedBigSp.sp,
-            lineHeight = (fittedBigSp * LYRIC_LINE_HEIGHT_MULTIPLIER).sp,
-            textAlign = TextAlign.Center,
-        )
-    }
-
-    val glowStyle = remember(crispStyle) {
-        crispStyle.copy(
             shadow = Shadow(
                 color = Color.White.copy(alpha = 0.55f),
                 offset = Offset.Zero,
@@ -1026,190 +1000,197 @@ private fun ContinuousWordElement(
         )
     }
 
-    val nextScale = computeNextSlotScale(
-        smallSp = layout.smallFontSp,
-        fittedBigSp = fittedBigSp,
-    )
-
-    // Initial state on first composition of this word element
-    val promotionProgress = remember {
-        Animatable(if (item.role == WordSlotRole.CURRENT) 1f else 0f)
+    // Measure once per word + width budget so single-line text fits inside 90% of the lyric area
+    val fittedBigSp: Float = remember(item.text, layout.lyricFitWidthPx, layout.bigFontSp) {
+        val maxSp = layout.bigFontSp
+        val minSp = EMERGENCY_MIN_FONT_3D_SP
+        val targetWidthPx = layout.lyricFitWidthPx.coerceAtLeast(32f)
+        val probe = textMeasurer.measure(
+            text = item.text,
+            style = baseGlowStyle.copy(fontSize = maxSp.sp),
+            maxLines = 1,
+            softWrap = false,
+            constraints = Constraints(maxWidth = Constraints.Infinity),
+        )
+        val firstFit = computeFittedWordFontSp(
+            measuredWidthAtMaxSpPx = probe.size.width.toFloat(),
+            fitWidthPx = targetWidthPx,
+            maxFontSp = maxSp,
+            minFontSp = minSp,
+        )
+        if (firstFit >= maxSp) {
+            maxSp
+        } else {
+            val verify = textMeasurer.measure(
+                text = item.text,
+                style = baseGlowStyle.copy(fontSize = firstFit.sp),
+                maxLines = 1,
+                softWrap = false,
+                constraints = Constraints(maxWidth = Constraints.Infinity),
+            )
+            computeFittedWordFontSp(
+                measuredWidthAtMaxSpPx = verify.size.width.toFloat(),
+                fitWidthPx = targetWidthPx,
+                maxFontSp = firstFit,
+                minFontSp = minSp,
+            )
+        }
     }
-    val alphaAnim = remember {
-        Animatable(
-            when {
-                item.transitionMode == WordTransitionMode.SNAP && item.role == WordSlotRole.CURRENT -> 1f
-                item.transitionMode == WordTransitionMode.SNAP && item.role == WordSlotRole.NEXT -> NEXT_WORD_ALPHA
-                else -> 0f
-            }
+
+    val wordStyle = remember(fittedBigSp) {
+        baseGlowStyle.copy(
+            fontSize = fittedBigSp.sp,
+            lineHeight = (fittedBigSp * LYRIC_3D_LINE_HEIGHT_MULTIPLIER).sp,
+            textAlign = TextAlign.Center,
         )
     }
-    val glowAnim = remember {
-        Animatable(
-            if (item.transitionMode == WordTransitionMode.SNAP && item.role == WordSlotRole.CURRENT) 1f else 0f
-        )
+
+    val initialDepth = when (val role = item.role) {
+        is FlowWordRole.Active -> {
+            if (item.transitionMode == WordTransitionMode.SNAP) {
+                role.depth.toFloat()
+            } else {
+                item.enterStartDepth
+            }
+        }
+        FlowWordRole.ExitingPastViewer -> 0f
+        FlowWordRole.FadingOutGap -> 0f
     }
-    val exitDriftPx = remember { Animatable(0f) }
 
-    // Keep latest callback without restarting LaunchedEffect
-    var latestOnGoneFinished by remember { mutableStateOf(onGoneFinished) }
-    SideEffect { latestOnGoneFinished = onGoneFinished }
+    val depthAnim = remember { Animatable(initialDepth) }
+    val enterFadeAnim = remember {
+        Animatable(if (item.transitionMode == WordTransitionMode.SNAP) 1f else 0f)
+    }
+    val exitProgressAnim = remember { Animatable(0f) }
+    val gapFadeAnim = remember { Animatable(1f) }
 
-    LaunchedEffect(item.role, item.snapToken) {
-        when (item.role) {
-            WordSlotRole.NEXT -> {
+    var latestOnExitFinished by remember { mutableStateOf(onExitFinished) }
+    SideEffect { latestOnExitFinished = onExitFinished }
+
+    LaunchedEffect(item.role, item.snapToken, isPlaying) {
+        when (val role = item.role) {
+            is FlowWordRole.Active -> {
+                val targetDepth = role.depth.toFloat()
                 if (item.transitionMode == WordTransitionMode.SNAP) {
-                    promotionProgress.snapTo(0f)
-                    glowAnim.snapTo(0f)
-                    exitDriftPx.snapTo(0f)
-                    alphaAnim.snapTo(NEXT_WORD_ALPHA)
-                } else {
-                    promotionProgress.snapTo(0f)
-                    glowAnim.snapTo(0f)
-                    exitDriftPx.snapTo(0f)
-                    alphaAnim.animateTo(
-                        targetValue = NEXT_WORD_ALPHA,
-                        animationSpec = tween(
-                            durationMillis = NEXT_WORD_FADE_IN_MS,
-                            easing = LinearOutSlowInEasing,
-                        ),
-                    )
+                    depthAnim.snapTo(targetDepth)
+                    enterFadeAnim.snapTo(1f)
+                    exitProgressAnim.snapTo(0f)
+                    gapFadeAnim.snapTo(1f)
+                    return@LaunchedEffect
                 }
-            }
+                // Pause freezes in-flight motion; resume continues smoothly from current depth
+                if (!isPlaying) return@LaunchedEffect
 
-            WordSlotRole.CURRENT -> {
-                if (item.transitionMode == WordTransitionMode.SNAP) {
-                    promotionProgress.snapTo(1f)
-                    glowAnim.snapTo(1f)
-                    exitDriftPx.snapTo(0f)
-                    alphaAnim.snapTo(1f)
-                } else if (promotionProgress.value < 0.99f) {
-                    // Promote smoothly from NEXT slot -> CURRENT slot (no overshoot, sharp text)
-                    exitDriftPx.snapTo(0f)
-                    coroutineScope {
-                        launch {
-                            promotionProgress.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(
-                                    durationMillis = PROMOTE_DURATION_MS,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                        }
-                        launch {
-                            glowAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(
-                                    durationMillis = PROMOTE_DURATION_MS,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                        }
-                        launch {
-                            alphaAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(
-                                    durationMillis = PROMOTE_DURATION_MS,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                        }
-                    }
-                } else {
-                    // First word after song start or instrumental gap: fade in directly at CURRENT
-                    exitDriftPx.snapTo(0f)
-                    coroutineScope {
-                        launch {
-                            alphaAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(
-                                    durationMillis = CURRENT_FADE_IN_MS,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                        }
-                        launch {
-                            glowAnim.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(
-                                    durationMillis = CURRENT_FADE_IN_MS,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
+                val depthDelta = abs(depthAnim.value - targetDepth)
+                val fadeDelta = abs(1f - enterFadeAnim.value)
+                val stepFraction = maxOf(depthDelta.coerceIn(0f, 1f), fadeDelta.coerceIn(0f, 1f))
+                val durationMs = (DEPTH_ADVANCE_DURATION_MS * stepFraction)
+                    .roundToInt()
+                    .coerceIn(16, DEPTH_ADVANCE_DURATION_MS)
 
-            WordSlotRole.GONE -> {
                 coroutineScope {
-                    if (promotionProgress.value < 0.99f) {
+                    if (depthDelta > 0.001f) {
                         launch {
-                            promotionProgress.animateTo(
-                                targetValue = 1f,
+                            depthAnim.animateTo(
+                                targetValue = targetDepth,
                                 animationSpec = tween(
-                                    durationMillis = EXIT_FADE_MS,
-                                    easing = LinearOutSlowInEasing,
+                                    durationMillis = durationMs,
+                                    easing = FastOutSlowInEasing,
                                 ),
                             )
                         }
+                    } else {
+                        depthAnim.snapTo(targetDepth)
                     }
-                    launch {
-                        alphaAnim.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(
-                                durationMillis = EXIT_FADE_MS,
-                                easing = LinearOutSlowInEasing,
-                            ),
-                        )
-                    }
-                    launch {
-                        exitDriftPx.animateTo(
-                            targetValue = -exitDriftTargetPx,
-                            animationSpec = tween(
-                                durationMillis = EXIT_FADE_MS,
-                                easing = LinearOutSlowInEasing,
-                            ),
-                        )
+                    if (fadeDelta > 0.001f) {
+                        launch {
+                            enterFadeAnim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = durationMs,
+                                    easing = FastOutSlowInEasing,
+                                ),
+                            )
+                        }
+                    } else {
+                        enterFadeAnim.snapTo(1f)
                     }
                 }
-                latestOnGoneFinished(item.trackGeneration, item.globalWordIndex)
+            }
+
+            FlowWordRole.ExitingPastViewer -> {
+                if (!isPlaying) return@LaunchedEffect
+                val remaining = (1f - exitProgressAnim.value).coerceIn(0f, 1f)
+                val durationMs = (EXIT_PAST_VIEWER_DURATION_MS * remaining)
+                    .roundToInt()
+                    .coerceAtLeast(16)
+                exitProgressAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = durationMs,
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
+                latestOnExitFinished(item.trackGeneration, item.globalWordIndex)
+            }
+
+            FlowWordRole.FadingOutGap -> {
+                if (!isPlaying) return@LaunchedEffect
+                val remaining = gapFadeAnim.value.coerceIn(0f, 1f)
+                val durationMs = (GAP_FADE_OUT_DURATION_MS * remaining)
+                    .roundToInt()
+                    .coerceAtLeast(16)
+                gapFadeAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = durationMs,
+                        easing = LinearOutSlowInEasing,
+                    ),
+                )
+                latestOnExitFinished(item.trackGeneration, item.globalWordIndex)
             }
         }
     }
 
-    val tag = when (item.role) {
-        WordSlotRole.CURRENT -> "kinetic_current_word"
-        WordSlotRole.NEXT -> "kinetic_next_word"
-        WordSlotRole.GONE -> "kinetic_exiting_word"
+    val tag = when (val role = item.role) {
+        is FlowWordRole.Active -> {
+            if (role.depth == 0) "kinetic_current_word" else "kinetic_depth_word_${role.depth}"
+        }
+        FlowWordRole.ExitingPastViewer -> "kinetic_exiting_word"
+        FlowWordRole.FadingOutGap -> "kinetic_fading_word"
+    }
+
+    // On API 31+, apply vertical smear Modifier.blur up to 12 dp ONLY during the 220 ms exit
+    val exitBlurModifier = if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        item.role == FlowWordRole.ExitingPastViewer
+    ) {
+        val blurRadiusDp = (EXIT_MAX_BLUR_DP * exitProgressAnim.value).coerceIn(0f, EXIT_MAX_BLUR_DP)
+        if (blurRadiusDp > 0.05f) {
+            Modifier.blur(
+                radiusX = 0.dp,
+                radiusY = blurRadiusDp.dp,
+                edgeTreatment = BlurredEdgeTreatment.Unbounded,
+            )
+        } else {
+            Modifier
+        }
+    } else {
+        Modifier
     }
 
     Layout(
         content = {
-            // Back layer: soft white bloom shadow driven purely by glowAnim * alphaAnim
             Text(
                 text = item.text,
-                style = glowStyle,
+                style = wordStyle,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Visible,
-                modifier = Modifier.graphicsLayer {
-                    alpha = alphaAnim.value * glowAnim.value
-                },
-            )
-            // Front layer: crisp glyph with zero shadow while in NEXT slot
-            Text(
-                text = item.text,
-                style = crispStyle,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible,
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (glowAnim.value >= 0.999f) 0f else alphaAnim.value
-                },
+                modifier = exitBlurModifier,
             )
         },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .testTag(tag),
     ) { measurables, boxConstraints ->
@@ -1219,12 +1200,11 @@ private fun ContinuousWordElement(
             minHeight = 0,
             maxHeight = Constraints.Infinity,
         )
-        val glowPlaceable = measurables[0].measure(unbounded)
-        val crispPlaceable = measurables[1].measure(unbounded)
+        val wordPlaceable = measurables[0].measure(unbounded)
 
-        val widthPx = crispPlaceable.width
-        val heightPx = crispPlaceable.height
-        val baselinePx = crispPlaceable[FirstBaseline].let {
+        val widthPx = wordPlaceable.width
+        val heightPx = wordPlaceable.height
+        val baselinePx = wordPlaceable[FirstBaseline].let {
             if (it != AlignmentLine.Unspecified) it.toFloat() else heightPx * 0.78f
         }
         val pivotY = if (heightPx > 0) {
@@ -1233,23 +1213,61 @@ private fun ContinuousWordElement(
             0.5f
         }
 
-        // Anchor unscaled word baseline strictly at layout.currentBaselineY
-        val placeX = (layout.lyricCenterX - widthPx * 0.5f).roundToInt()
-        val placeY = (layout.currentBaselineY - baselinePx).roundToInt()
+        // Anchor unscaled word baseline at restBaselineY, horizontally centered at laneCenterX
+        val placeX = (layout.laneCenterX - widthPx * 0.5f).roundToInt()
+        val placeY = (layout.restBaselineY - baselinePx).roundToInt()
 
         layout(boxConstraints.maxWidth, boxConstraints.maxHeight) {
             val layerBlock: GraphicsLayerScope.() -> Unit = {
-                val p = promotionProgress.value
-                val currentScale = nextScale + (1f - nextScale) * p
-                val slotDeltaY = layout.nextSlotBaselineY - layout.currentBaselineY
-                val currentOffsetY = slotDeltaY * (1f - p) + exitDriftPx.value
-                scaleX = currentScale
-                scaleY = currentScale
-                translationY = currentOffsetY
+                val d = depthAnim.value
+                val enterFade = enterFadeAnim.value
+                val exitP = exitProgressAnim.value
+                val gapFade = gapFadeAnim.value
+                val tilt = tiltOffsetState.value
+
+                val proj = projectWord3D(
+                    wordIndex = item.globalWordIndex,
+                    depth = d,
+                    laneCenterX = layout.laneCenterX,
+                    vanishingPointY = layout.vanishingPointY,
+                    restY = layout.restY,
+                    lyricAreaWidthPx = layout.lyricAreaWidthPx,
+                    unscaledWordWidthPx = widthPx.toFloat(),
+                    bigFontSizePx = layout.bigFontSizePx,
+                )
+
+                val parallaxDepthFactor = (d / (MAX_WORDS_ON_SCREEN_3D - 1).toFloat()).coerceIn(0f, 1f)
+                val parallaxX = tilt.x * maxParallaxPx * parallaxDepthFactor
+                val parallaxY = tilt.y * maxParallaxPx * parallaxDepthFactor
+
+                val baseTx = (proj.centerX - layout.laneCenterX) + parallaxX
+                val baseTy = (proj.baselineY - layout.restBaselineY) + parallaxY
+
+                if (exitP > 0.0001f) {
+                    val exitScale = 1f + EXIT_SCALE_GAIN * exitP
+                    val legacyStretchY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        1f
+                    } else {
+                        1f + EXIT_LEGACY_SCALE_Y_STRETCH * exitP
+                    }
+                    scaleX = proj.scale * exitScale
+                    scaleY = proj.scale * exitScale * legacyStretchY
+                    translationX = baseTx
+                    translationY = baseTy + (layout.windowHeightPx * EXIT_TRANSLATE_Y_SCREEN_FRACTION * exitP)
+                    alpha = (proj.alpha * enterFade * gapFade * (1f - exitP)).coerceIn(0f, 1f)
+                } else {
+                    scaleX = proj.scale
+                    scaleY = proj.scale
+                    translationX = baseTx
+                    translationY = baseTy
+                    alpha = (proj.alpha * enterFade * gapFade).coerceIn(0f, 1f)
+                }
+
+                rotationX = proj.rotationXDeg
+                cameraDistance = CAMERA_DISTANCE_DENSITY_MULTIPLIER * densityValue
                 transformOrigin = TransformOrigin(pivotFractionX = 0.5f, pivotFractionY = pivotY)
             }
-            glowPlaceable.placeWithLayer(placeX, placeY, layerBlock = layerBlock)
-            crispPlaceable.placeWithLayer(placeX, placeY, layerBlock = layerBlock)
+            wordPlaceable.placeWithLayer(placeX, placeY, layerBlock = layerBlock)
         }
     }
 }

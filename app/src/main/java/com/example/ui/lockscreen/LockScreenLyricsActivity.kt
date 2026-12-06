@@ -133,6 +133,7 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onRetryLyrics = { container.syncEngine.retryCurrentTrack() },
                     onClose = { finish() },
                     onOpenSettings = { openAppSettings() },
                 )
@@ -147,6 +148,9 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             controlActions = controlActions,
                             edgeGlowEnabled = edgeGlowActive,
                             cornerRadiusDp = settings.cornerRadiusDp,
+                            wordsOnScreen = settings.wordsOnScreen,
+                            speedLinesEnabled = settings.speedLinesEnabled,
+                            tiltParallaxEnabled = settings.tiltParallaxEnabled,
                         )
                     }
 
@@ -156,7 +160,7 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             fontSizeSp = settings.fontSizeSp,
                             capabilities = capabilities,
                             controlActions = controlActions,
-                            onRetry = { container.syncEngine.refetchCurrentTrack() },
+                            onRetry = { container.syncEngine.retryCurrentTrack() },
                             edgeGlowEnabled = edgeGlowActive,
                             cornerRadiusDp = settings.cornerRadiusDp,
                             tapToRevealControls = true,

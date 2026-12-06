@@ -14,4 +14,5 @@ data class LyricsCacheEntity(
     val instrumental: Boolean,
     val isNotFound: Boolean,
     val fetchedAtMs: Long = System.currentTimeMillis(),
+    val providerName: String = "",
 )

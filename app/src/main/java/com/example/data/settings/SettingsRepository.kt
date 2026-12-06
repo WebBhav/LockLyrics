@@ -45,13 +45,17 @@ data class AppSettings(
      */
     val legacyGlobalOffsetMs: Int = 0,
     val fontSizeSp: Float = 28f,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val lyricsStyle: LyricsStyle = LyricsStyle.WORD_BY_WORD,
     val punctuationMode: PunctuationMode = PunctuationMode.MINIMAL,
     val edgeGlowEnabled: Boolean = true,
     val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
     val lockScreenActivityEnabled: Boolean = true,
     val ongoingNotificationEnabled: Boolean = true,
+    val fallbackLyricsEnabled: Boolean = true,
+    val wordsOnScreen: Int = DEFAULT_WORDS_ON_SCREEN,
+    val speedLinesEnabled: Boolean = false,
+    val tiltParallaxEnabled: Boolean = false,
 ) {
     fun isPackageAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false
@@ -69,6 +73,9 @@ data class AppSettings(
         const val DEFAULT_CORNER_RADIUS_DP = 40f
         const val MIN_CORNER_RADIUS_DP = 0f
         const val MAX_CORNER_RADIUS_DP = 64f
+        const val DEFAULT_WORDS_ON_SCREEN = 4
+        const val MIN_WORDS_ON_SCREEN = 2
+        const val MAX_WORDS_ON_SCREEN = 5
     }
 }
 
@@ -85,6 +92,10 @@ class SettingsRepository(private val context: Context) {
         val CORNER_RADIUS_DP = floatPreferencesKey("corner_radius_dp")
         val LOCK_SCREEN_ACTIVITY_ENABLED = booleanPreferencesKey("lock_screen_activity_enabled")
         val ONGOING_NOTIFICATION_ENABLED = booleanPreferencesKey("ongoing_notification_enabled")
+        val FALLBACK_LYRICS_ENABLED = booleanPreferencesKey("fallback_lyrics_enabled")
+        val WORDS_ON_SCREEN = intPreferencesKey("words_on_screen")
+        val SPEED_LINES_ENABLED = booleanPreferencesKey("speed_lines_enabled")
+        val TILT_PARALLAX_ENABLED = booleanPreferencesKey("tilt_parallax_enabled")
     }
 
     val settings: Flow<AppSettings> by lazy {
@@ -97,8 +108,8 @@ class SettingsRepository(private val context: Context) {
                 }
             }
             .map { prefs ->
-                val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
-                val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
+                val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name
+                val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.DARK)
                 val styleName = prefs[Keys.LYRICS_STYLE] ?: LyricsStyle.WORD_BY_WORD.name
                 val lyricsStyle = runCatching { LyricsStyle.valueOf(styleName) }
                     .getOrDefault(LyricsStyle.WORD_BY_WORD)
@@ -118,6 +129,15 @@ class SettingsRepository(private val context: Context) {
                         .coerceIn(AppSettings.MIN_CORNER_RADIUS_DP, AppSettings.MAX_CORNER_RADIUS_DP),
                     lockScreenActivityEnabled = prefs[Keys.LOCK_SCREEN_ACTIVITY_ENABLED] ?: true,
                     ongoingNotificationEnabled = prefs[Keys.ONGOING_NOTIFICATION_ENABLED] ?: true,
+                    fallbackLyricsEnabled = prefs[Keys.FALLBACK_LYRICS_ENABLED] ?: true,
+                    wordsOnScreen = (prefs[Keys.WORDS_ON_SCREEN]
+                        ?: AppSettings.DEFAULT_WORDS_ON_SCREEN)
+                        .coerceIn(
+                            AppSettings.MIN_WORDS_ON_SCREEN,
+                            AppSettings.MAX_WORDS_ON_SCREEN,
+                        ),
+                    speedLinesEnabled = prefs[Keys.SPEED_LINES_ENABLED] ?: false,
+                    tiltParallaxEnabled = prefs[Keys.TILT_PARALLAX_ENABLED] ?: false,
                 )
             }
     }
@@ -176,6 +196,33 @@ class SettingsRepository(private val context: Context) {
     suspend fun setOngoingNotificationEnabled(enabled: Boolean) {
         context.lockLyricsDataStore.edit { prefs ->
             prefs[Keys.ONGOING_NOTIFICATION_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setFallbackLyricsEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.FALLBACK_LYRICS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setWordsOnScreen(count: Int) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.WORDS_ON_SCREEN] = count.coerceIn(
+                AppSettings.MIN_WORDS_ON_SCREEN,
+                AppSettings.MAX_WORDS_ON_SCREEN,
+            )
+        }
+    }
+
+    suspend fun setSpeedLinesEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.SPEED_LINES_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setTiltParallaxEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.TILT_PARALLAX_ENABLED] = enabled
         }
     }
 }

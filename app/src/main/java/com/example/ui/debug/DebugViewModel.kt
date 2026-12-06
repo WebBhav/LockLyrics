@@ -33,7 +33,6 @@ data class DebugUiState(
     val isListenerConnected: Boolean = false,
     val isForegroundServiceRunning: Boolean = false,
     val nowPlaying: NowPlaying = NowPlaying.Empty,
-    val livePositionMs: Long = 0L,
     val settings: AppSettings = AppSettings(),
     val cleanedMetadata: CleanedTrackMetadata? = null,
     val lyricsResult: LyricsResult = LyricsResult.Idle,
@@ -80,7 +79,6 @@ class DebugViewModel(
             isListenerConnected = service.isConnected,
             isForegroundServiceRunning = service.isServiceRunning,
             nowPlaying = track,
-            livePositionMs = syncState.estimatedPositionMs,
             settings = settings,
             cleanedMetadata = if (track.hasTrack) {
                 TitleCleaner.clean(track.title, track.artist, track.album)
@@ -213,7 +211,11 @@ class DebugViewModel(
     }
 
     fun refetchLyrics() {
-        syncEngine.refetchCurrentTrack()
+        syncEngine.retryCurrentTrack()
+    }
+
+    fun retryCurrentSongLyrics() {
+        syncEngine.retryCurrentTrack()
     }
 
     companion object {

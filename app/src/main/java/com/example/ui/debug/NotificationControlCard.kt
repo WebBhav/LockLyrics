@@ -1,6 +1,5 @@
 package com.example.ui.debug
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,11 +17,9 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -36,6 +32,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.SpotifySecondaryButton
+import com.example.ui.theme.spotifyCardColors
+import com.example.ui.theme.spotifyCardElevation
+import com.example.ui.theme.spotifySwitchColors
 
 @Composable
 fun LockScreenNotificationCard(
@@ -57,21 +57,12 @@ fun LockScreenNotificationCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("lockscreen_notification_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isServiceRunning) {
-                extendedColors.statusGranted.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
+        shape = RoundedCornerShape(8.dp),
+        colors = spotifyCardColors(),
+        elevation = spotifyCardElevation(),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -87,12 +78,12 @@ fun LockScreenNotificationCard(
                     Icon(
                         imageVector = Icons.Rounded.NotificationsActive,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        tint = extendedColors.greenTextOrIcon,
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = stringResource(R.string.section_lockscreen_notif),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -100,6 +91,7 @@ fun LockScreenNotificationCard(
                 Switch(
                     checked = ongoingNotificationEnabled,
                     onCheckedChange = onToggleEnabled,
+                    colors = spotifySwitchColors(),
                     modifier = Modifier.testTag("ongoing_notification_switch"),
                 )
             }
@@ -110,7 +102,7 @@ fun LockScreenNotificationCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = extendedColors.divider)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -118,12 +110,12 @@ fun LockScreenNotificationCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = statusColor.copy(alpha = 0.14f),
+                    shape = CircleShape,
+                    color = statusColor.copy(alpha = 0.16f),
                     modifier = Modifier.testTag("foreground_service_status_pill"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -145,13 +137,10 @@ fun LockScreenNotificationCard(
                     }
                 }
 
-                OutlinedButton(
+                SpotifySecondaryButton(
                     onClick = onToggleServiceNow,
                     enabled = isServiceRunning || (ongoingNotificationEnabled && hasActiveTrack),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("toggle_service_now_button"),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.testTag("toggle_service_now_button"),
                 ) {
                     Icon(
                         imageVector = if (isServiceRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
@@ -165,6 +154,7 @@ fun LockScreenNotificationCard(
                         } else {
                             stringResource(R.string.action_start_service)
                         },
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }

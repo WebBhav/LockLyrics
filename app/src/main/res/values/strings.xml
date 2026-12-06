@@ -40,6 +40,12 @@
     <string name="settings_lyrics_style">Lyrics style</string>
     <string name="lyrics_style_word_by_word">Word by word</string>
     <string name="lyrics_style_full_lines">Full lines</string>
+    <string name="settings_words_on_screen">Words on screen</string>
+    <string name="settings_words_on_screen_desc">Number of words flowing in 3D space at once (automatically reduced if vertical space is tight).</string>
+    <string name="settings_speed_lines_title">Speed lines</string>
+    <string name="settings_speed_lines_desc">Subtle radial lines bursting outward from the vanishing point on each word change.</string>
+    <string name="settings_tilt_parallax_title">Tilt parallax</string>
+    <string name="settings_tilt_parallax_desc">Gently shift 3D lyric layers as you tilt your phone.</string>
     <string name="settings_punctuation_mode">Punctuation</string>
     <string name="punctuation_minimal">Minimal</string>
     <string name="punctuation_none">None</string>
@@ -57,6 +63,26 @@
     <string name="cd_open_settings">Open LockLyrics settings</string>
     <string name="settings_mode_notification_title">Ongoing Lock-Screen Notification</string>
     <string name="settings_mode_notification_desc">Display current &amp; next lyric lines with media controls on a public lock-screen notification.</string>
+
+    <string name="settings_section_advanced">Advanced</string>
+    <string name="settings_advanced_subtitle">Lyrics sources and diagnostics</string>
+    <string name="cd_expand_advanced">Expand advanced settings</string>
+    <string name="cd_collapse_advanced">Collapse advanced settings</string>
+    <string name="settings_section_lyrics_sources">Lyrics sources</string>
+    <string name="settings_fallback_source_title">Fallback lyrics source</string>
+    <string name="settings_fallback_source_desc">When LRCLIB has no synced lyrics, automatically query LRCMux.</string>
+    <string name="settings_provider_primary_role">Primary source</string>
+    <string name="settings_provider_fallback_role">Fallback source</string>
+    <string name="settings_provider_disabled">Off</string>
+    <string name="action_test_with_current_song">Test with current song</string>
+    <string name="settings_test_sources_no_song">Play a track first to test both lyrics sources.</string>
+    <string name="settings_test_sources_testing">Testing lyrics sources…</string>
+    <string name="settings_test_sources_tested_for">Tested: %1$s</string>
+    <string name="provider_result_synced">Synced</string>
+    <string name="provider_result_plain">Plain</string>
+    <string name="provider_result_instrumental">Instrumental</string>
+    <string name="provider_result_not_found">Not found</string>
+    <string name="provider_result_error">Error: %1$s</string>
 
     <string name="settings_section_appearance">Appearance &amp; Typography</string>
     <string name="theme_system">System</string>
@@ -80,11 +106,12 @@
     <string name="lyrics_idle_title">Waiting for Music</string>
     <string name="lyrics_idle_subtitle">Start playing a track in any music app to see live time-synced lyrics here.</string>
     <string name="lyrics_not_found_title">No lyrics found</string>
-    <string name="lyrics_not_found_subtitle">LRCLIB does not have lyrics for this track yet.</string>
+    <string name="lyrics_not_found_subtitle">No enabled lyrics source returned lyrics for this track.</string>
     <string name="lyrics_instrumental_subtitle">Enjoy the music — this track is marked instrumental.</string>
     <string name="lyrics_error_title">Could not load lyrics</string>
     <string name="lyrics_unsynced_badge">Unsynced Lyrics</string>
     <string name="action_retry">Retry</string>
+    <string name="action_retry_lyrics">Retry lyrics</string>
     <string name="action_resume_sync">Back to Live</string>
     <string name="action_open_live_lyrics">Open Live Lyrics</string>
     <string name="offset_pill_label">Sync %1$s</string>
@@ -110,18 +137,21 @@
 
     <string name="section_lyrics_diagnostics">Lyrics Lookup &amp; Cache</string>
     <string name="lyrics_status_idle">Waiting for a track…</string>
-    <string name="lyrics_status_loading">Querying LRCLIB…</string>
+    <string name="lyrics_status_loading">Searching lyrics sources…</string>
     <string name="lyrics_status_synced">Synced · %1$d lines</string>
     <string name="lyrics_status_plain">Plain (unsynced) · %1$d lines</string>
     <string name="lyrics_status_not_found">No lyrics found</string>
     <string name="lyrics_status_instrumental">Instrumental track</string>
     <string name="lyrics_status_error">Lookup error: %1$s</string>
-    <string name="lyrics_source_cache">Room Cache Hit</string>
-    <string name="lyrics_source_network">LRCLIB Network</string>
+    <string name="lyrics_source_label">Source</string>
+    <string name="lyrics_preview_source_prefix">Source: %1$s</string>
+    <string name="lyrics_source_cache">Cache</string>
+    <string name="lyrics_source_cache_with_provider">Cache (%1$s)</string>
+    <string name="lyrics_source_network">Network</string>
     <string name="lyrics_label_cleaned_query">Cleaned Query</string>
     <string name="lyrics_label_cache_entries">Cached Tracks</string>
     <string name="action_clear_cache">Clear Cache</string>
-    <string name="action_refetch">Refetch</string>
+    <string name="action_refetch">Retry lyrics</string>
 
     <string name="section_setup_status">System Access &amp; Setup</string>
     <string name="section_setup_subtitle">Grant access so LockLyrics can read active playback and display over the lock screen.</string>
@@ -141,23 +171,7 @@
     <string name="action_open_settings">Settings</string>
     <string name="action_refresh">Refresh Status</string>
 
-    <string name="section_now_playing_debug">Live Media Session Telemetry</string>
-    <string name="state_playing">PLAYING</string>
-    <string name="state_paused">PAUSED</string>
-    <string name="state_idle">IDLE</string>
-    <string name="empty_media_title">No Active Music Detected</string>
-    <string name="empty_media_subtitle">Start playing a song in any music app after enabling Notification Access to see live session metadata here.</string>
     <string name="unknown_artist">Unknown Artist</string>
-    <string name="unknown_album">Unknown Album</string>
-
-    <string name="debug_label_package">Package</string>
-    <string name="debug_label_duration">Duration</string>
-    <string name="debug_label_raw_position">Raw Position</string>
-    <string name="debug_label_live_position">Live Est.</string>
-    <string name="debug_label_speed">Playback Speed</string>
-    <string name="debug_label_allowlist">App Filter</string>
-    <string name="debug_allowlist_all">All apps allowed</string>
-    <string name="debug_allowlist_count">%1$d apps allowed</string>
 
     <string name="oem_note_title">Background Reliability Tip</string>
     <string name="oem_note_body">On Xiaomi (MIUI/HyperOS), Oppo, Vivo, Realme, and Samsung devices, also enable Autostart / Unrestricted Background Activity in App Info so Android does not pause the media listener when the screen turns off.</string>

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -78,6 +79,7 @@ data class LyricsControlActions(
     val onNextLyricLine: () -> Unit = {},
     val onAdjustOffset: (deltaMs: Int) -> Unit = {},
     val onResetOffset: () -> Unit = {},
+    val onRetryLyrics: (() -> Unit)? = null,
     val onClose: (() -> Unit)? = null,
     val onOpenSettings: (() -> Unit)? = null,
 )
@@ -510,6 +512,22 @@ fun LyricsControlsDock(
                         )
                     }
                 }
+            }
+
+            // Row 4: Retry lyrics (clears cached result for current song and refetches)
+            if (actions.onRetryLyrics != null && nowPlaying.hasTrack) {
+                LineSeekPillButton(
+                    icon = Icons.Rounded.Refresh,
+                    label = stringResource(R.string.action_retry_lyrics),
+                    enabled = true,
+                    onClick = {
+                        onUserInteraction()
+                        actions.onRetryLyrics.invoke()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("control_retry_lyrics"),
+                )
             }
         }
     }

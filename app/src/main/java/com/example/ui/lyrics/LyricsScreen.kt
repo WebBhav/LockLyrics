@@ -212,6 +212,7 @@ fun LyricsScreen(
                             } else {
                                 stringResource(R.string.lyrics_not_found_subtitle)
                             },
+                            onRetry = onRetry,
                         )
                     }
 
@@ -605,6 +606,7 @@ private fun LyricsEmptyState(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -642,6 +644,23 @@ private fun LyricsEmptyState(
             color = Color.White.copy(alpha = 0.68f),
             textAlign = TextAlign.Center,
         )
+        if (onRetry != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            FilledTonalButton(
+                onClick = onRetry,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("lyrics_not_found_retry_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.action_retry_lyrics))
+            }
+        }
     }
 }
 
@@ -687,7 +706,7 @@ private fun LyricsErrorState(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(text = stringResource(R.string.action_retry))
+            Text(text = stringResource(R.string.action_retry_lyrics))
         }
     }
 }

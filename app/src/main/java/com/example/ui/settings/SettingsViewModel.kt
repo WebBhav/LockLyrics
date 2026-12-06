@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.lyrics.LyricsRepository
+import com.example.data.lyrics.ProviderTestOutcome
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.media.NowPlayingRepository
 import com.example.data.settings.AppSettings
@@ -17,6 +18,7 @@ import com.example.domain.sync.SyncEngine
 import com.example.service.LyricsForegroundService
 import com.example.util.PermissionHelper
 import com.example.util.PermissionSnapshot
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,10 @@ data class SettingsUiState(
     val activeSongKey: String = "",
     val activeSongLabel: String = "",
     val activeSongOffsetMs: Int = 0,
+    val configuredProviders: List<String> = emptyList(),
+    val isTestingProviders: Boolean = false,
+    val providerTestResults: List<ProviderTestOutcome> = emptyList(),
+    val providerTestTrackLabel: String = "",
 ) {
     val isEdgeGlowActive: Boolean
         get() = settings.isEdgeGlowActive(isBatterySaverOn)
@@ -73,6 +79,10 @@ class SettingsViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _showAllApps = MutableStateFlow(false)
     private val _isBatterySaverOn = MutableStateFlow(false)
+    private val _isTestingProviders = MutableStateFlow(false)
+    private val _providerTestResults = MutableStateFlow<List<ProviderTestOutcome>>(emptyList())
+    private val _providerTestTrackLabel = MutableStateFlow("")
+    private var providerTestJob: Job? = null
 
     private val filterInputs = combine(
         _installedApps,
@@ -91,6 +101,14 @@ class SettingsViewModel(
         SystemBundle(permissions, batterySaver, cachedCount)
     }
 
+    private val providerTestInputs = combine(
+        _isTestingProviders,
+        _providerTestResults,
+        _providerTestTrackLabel,
+    ) { isTesting, results, label ->
+        ProviderTestBundle(isTesting, results, label)
+    }
+
     private data class FilterBundle(
         val apps: List<AppEntry>,
         val isLoading: Boolean,
@@ -104,12 +122,19 @@ class SettingsViewModel(
         val cachedCount: Int,
     )
 
+    private data class ProviderTestBundle(
+        val isTesting: Boolean,
+        val results: List<ProviderTestOutcome>,
+        val trackLabel: String,
+    )
+
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settings,
         systemInputs,
         filterInputs,
         syncEngine.syncState,
-    ) { settings, sys, filters, syncState ->
+        providerTestInputs,
+    ) { settings, sys, filters, syncState, providerTest ->
         val track = syncState.nowPlaying
         val trackLabel = listOf(track.title, track.artist)
             .filter { it.isNotBlank() }
@@ -126,11 +151,17 @@ class SettingsViewModel(
             activeSongKey = syncState.songKey,
             activeSongLabel = trackLabel,
             activeSongOffsetMs = syncState.offsetMs,
+            configuredProviders = lyricsRepository.configuredProviderNames,
+            isTestingProviders = providerTest.isTesting,
+            providerTestResults = providerTest.results,
+            providerTestTrackLabel = providerTest.trackLabel,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = SettingsUiState(),
+        initialValue = SettingsUiState(
+            configuredProviders = lyricsRepository.configuredProviderNames,
+        ),
     )
 
     fun refreshPermissionsAndApps(context: Context) {
@@ -222,6 +253,54 @@ class SettingsViewModel(
     fun setCornerRadiusDp(radiusDp: Float) {
         viewModelScope.launch {
             settingsRepository.setCornerRadiusDp(radiusDp)
+        }
+    }
+
+    fun setFallbackLyricsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setFallbackLyricsEnabled(enabled)
+        }
+    }
+
+    fun setWordsOnScreen(count: Int) {
+        viewModelScope.launch {
+            settingsRepository.setWordsOnScreen(count)
+        }
+    }
+
+    fun setSpeedLinesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSpeedLinesEnabled(enabled)
+        }
+    }
+
+    fun setTiltParallaxEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setTiltParallaxEnabled(enabled)
+        }
+    }
+
+    fun testProvidersWithCurrentSong() {
+        val track = syncEngine.syncState.value.nowPlaying
+        if (!track.hasTrack) return
+        providerTestJob?.cancel()
+        providerTestJob = viewModelScope.launch {
+            _isTestingProviders.value = true
+            _providerTestResults.value = emptyList()
+            _providerTestTrackLabel.value = listOf(track.title, track.artist)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            try {
+                val outcomes = lyricsRepository.testProviders(
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                )
+                _providerTestResults.value = outcomes
+            } finally {
+                _isTestingProviders.value = false
+            }
         }
     }
 

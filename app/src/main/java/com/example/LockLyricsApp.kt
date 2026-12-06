@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import com.example.data.local.LyricsDatabase
+import com.example.data.lyrics.LrcMuxProvider
+import com.example.data.lyrics.LrclibProvider
 import com.example.data.lyrics.LyricsRepository
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.media.ControlsRepository
@@ -34,11 +36,15 @@ class AppContainer(application: Application) {
         LyricsDatabase.create(appContext)
     }
     val lrcLibApi: LrcLibApi by lazy {
-        LrcLibNetworkFactory.createApi()
+        LrcLibNetworkFactory.createApi(LrcLibNetworkFactory.LRCLIB_BASE_URL)
+    }
+    val lrcMuxApi: LrcLibApi by lazy {
+        LrcLibNetworkFactory.createApi(LrcLibNetworkFactory.LRCMUX_BASE_URL)
     }
     val lyricsRepository: LyricsRepository by lazy {
         LyricsRepository(
-            api = lrcLibApi,
+            primaryProvider = LrclibProvider(lrcLibApi),
+            fallbackProvider = LrcMuxProvider(lrcMuxApi),
             dao = lyricsDatabase.lyricsDao(),
         )
     }

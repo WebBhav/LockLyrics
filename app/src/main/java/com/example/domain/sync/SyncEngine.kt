@@ -70,7 +70,15 @@ class SyncEngine(
     private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
 ) {
 
-    private val refetchTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val refetchTrigger = MutableSharedFlow<RefetchRequest>(extraBufferCapacity = 1)
+
+    private data class RefetchRequest(
+        val targetSongKey: String? = null,
+        val nonce: Long = 0L,
+    )
+
+    private var refetchCounter: Long = 0L
+    private var lastConsumedForceNonce: Long = 0L
 
     private val trackKeyFlow = nowPlayingRepository.nowPlaying
         .map { track ->
@@ -83,15 +91,28 @@ class SyncEngine(
         }
         .distinctUntilChanged()
 
+    private val fallbackEnabledFlow = settingsRepository.settings
+        .map { it.fallbackLyricsEnabled }
+        .distinctUntilChanged()
+
     private val lyricsFlow = combine(
         trackKeyFlow,
-        refetchTrigger.onStart { emit(Unit) },
-    ) { key, _ -> key }
-        .flatMapLatest { key ->
+        fallbackEnabledFlow,
+        refetchTrigger.onStart { emit(RefetchRequest(targetSongKey = null, nonce = 0L)) },
+    ) { key, fallbackEnabled, request ->
+        Triple(key, fallbackEnabled, request)
+    }
+        .flatMapLatest { (key, fallbackEnabled, request) ->
             flow {
                 if (key.title.isBlank()) {
                     emit(LyricsResult.Idle)
                 } else {
+                    val shouldForceRefresh = request.targetSongKey != null &&
+                        request.targetSongKey == key.songKey &&
+                        request.nonce != lastConsumedForceNonce
+                    if (shouldForceRefresh) {
+                        lastConsumedForceNonce = request.nonce
+                    }
                     emit(LyricsResult.Loading)
                     emit(
                         lyricsRepository.getLyrics(
@@ -99,6 +120,8 @@ class SyncEngine(
                             artist = key.artist,
                             album = key.album,
                             durationMs = key.durationMs,
+                            fallbackEnabled = fallbackEnabled,
+                            forceRefresh = shouldForceRefresh,
                         )
                     )
                 }
@@ -172,7 +195,18 @@ class SyncEngine(
         )
 
     fun refetchCurrentTrack() {
-        refetchTrigger.tryEmit(Unit)
+        refetchCounter++
+        refetchTrigger.tryEmit(RefetchRequest(targetSongKey = null, nonce = refetchCounter))
+    }
+
+    /**
+     * Clears the cached lyrics entry for the current song only and immediately refetches from
+     * the configured providers.
+     */
+    fun retryCurrentTrack() {
+        val currentKey = syncState.value.songKey.takeIf { it.isNotBlank() } ?: return
+        refetchCounter++
+        refetchTrigger.tryEmit(RefetchRequest(targetSongKey = currentKey, nonce = refetchCounter))
     }
 
     private fun computeState(

@@ -7,14 +7,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,15 +18,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,7 +35,6 @@ import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -51,28 +42,20 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PauseCircle
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,16 +66,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,9 +82,15 @@ import com.example.data.model.NowPlaying
 import com.example.domain.lyrics.CleanedTrackMetadata
 import com.example.domain.sync.SyncState
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.SpotifyGreen
+import com.example.ui.theme.SpotifyOnGreen
+import com.example.ui.theme.SpotifyPrimaryButton
+import com.example.ui.theme.SpotifySecondaryButton
+import com.example.ui.theme.spotifyCardColors
+import com.example.ui.theme.spotifyCardElevation
+import com.example.ui.theme.spotifySliderColors
 import com.example.util.CrashLogger
 import com.example.util.PermissionHelper
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -144,9 +126,6 @@ fun DebugScreen(
         }
     }
 
-    val primaryGlow = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-    val secondaryGlow = MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -157,28 +136,7 @@ fun DebugScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(primaryGlow, Color.Transparent),
-                            center = Offset(size.width * 0.15f, size.height * 0.08f),
-                            radius = size.width * 0.75f,
-                        ),
-                        center = Offset(size.width * 0.15f, size.height * 0.08f),
-                        radius = size.width * 0.75f,
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(secondaryGlow, Color.Transparent),
-                            center = Offset(size.width * 0.92f, size.height * 0.25f),
-                            radius = size.width * 0.6f,
-                        ),
-                        center = Offset(size.width * 0.92f, size.height * 0.25f),
-                        radius = size.width * 0.6f,
-                    )
-                },
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
@@ -187,7 +145,7 @@ fun DebugScreen(
                     .widthIn(max = 680.dp)
                     .padding(innerPadding),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 item(key = "header") {
                     HeaderSection(
@@ -214,23 +172,16 @@ fun DebugScreen(
                     }
                 }
 
-                item(key = "now_playing") {
-                    NowPlayingDebugCard(
-                        nowPlaying = state.nowPlaying,
-                        livePositionMs = state.livePositionMs,
-                        allowedCount = state.settings.allowedPackages.size,
-                    )
-                }
-
                 item(key = "lyrics_diagnostics") {
                     LyricsDiagnosticsCard(
+                        nowPlaying = state.nowPlaying,
                         cleaned = state.cleanedMetadata,
                         syncState = state.syncState,
                         lyricsResult = state.lyricsResult,
                         cachedCount = state.cachedLyricsCount,
                         onOpenLiveLyrics = onOpenLiveLyrics,
                         onClearCache = { viewModel.clearLyricsCache() },
-                        onRefetch = { viewModel.refetchLyrics() },
+                        onRefetch = { viewModel.retryCurrentSongLyrics() },
                     )
                 }
 
@@ -308,7 +259,7 @@ private fun HeaderSection(
         label = "listenerBadgeColor",
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -319,9 +270,8 @@ private fun HeaderSection(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    shape = CircleShape,
+                    color = SpotifyGreen,
                 ) {
                     Box(
                         modifier = Modifier.size(44.dp),
@@ -330,7 +280,7 @@ private fun HeaderSection(
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = SpotifyOnGreen,
                             modifier = Modifier.size(24.dp),
                         )
                     }
@@ -343,8 +293,8 @@ private fun HeaderSection(
                     )
                     Text(
                         text = stringResource(R.string.phase_badge),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -364,9 +314,8 @@ private fun HeaderSection(
         }
 
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = badgeColor.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
+            shape = CircleShape,
+            color = badgeColor.copy(alpha = 0.16f),
             modifier = Modifier.testTag("listener_status_pill"),
         ) {
             Row(
@@ -394,271 +343,6 @@ private fun HeaderSection(
     }
 }
 
-@Composable
-private fun NowPlayingDebugCard(
-    nowPlaying: NowPlaying,
-    livePositionMs: Long,
-    allowedCount: Int,
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "playingPulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseAlpha",
-    )
-
-    val albumBitmap = remember(nowPlaying.albumArt) {
-        nowPlaying.albumArt?.asImageBitmap()
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("now_playing_debug_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (nowPlaying.isPlaying) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.section_now_playing_debug),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                PlaybackStateBadge(
-                    isPlaying = nowPlaying.isPlaying,
-                    hasTrack = nowPlaying.hasTrack,
-                    pulseAlpha = pulseAlpha,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    if (albumBitmap != null) {
-                        Image(
-                            bitmap = albumBitmap,
-                            contentDescription = stringResource(R.string.cd_album_art),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_album_placeholder_1796494502061),
-                            contentDescription = stringResource(R.string.cd_album_art),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (nowPlaying.hasTrack) {
-                        Text(
-                            text = nowPlaying.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("debug_track_title"),
-                        )
-                        Text(
-                            text = nowPlaying.artist.ifBlank { stringResource(R.string.unknown_artist) },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("debug_track_artist"),
-                        )
-                        if (nowPlaying.album.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Album,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = nowPlaying.album,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = stringResource(R.string.empty_media_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.empty_media_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            // Live progress bar
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val progress = if (nowPlaying.durationMs > 0L) {
-                    (livePositionMs.toFloat() / nowPlaying.durationMs.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = formatDurationMs(livePositionMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("debug_live_position_text"),
-                    )
-                    Text(
-                        text = formatDurationMs(nowPlaying.durationMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("debug_duration_text"),
-                    )
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Monospace telemetry rows
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TelemetryRow(
-                    label = stringResource(R.string.debug_label_package),
-                    value = nowPlaying.packageName.ifBlank { "—" },
-                    valueTag = "debug_package_value",
-                )
-                TelemetryRow(
-                    label = stringResource(R.string.debug_label_raw_position),
-                    value = "${nowPlaying.positionMs} ms",
-                )
-                TelemetryRow(
-                    label = stringResource(R.string.debug_label_live_position),
-                    value = "$livePositionMs ms",
-                )
-                TelemetryRow(
-                    label = stringResource(R.string.debug_label_duration),
-                    value = "${nowPlaying.durationMs} ms",
-                )
-                TelemetryRow(
-                    label = stringResource(R.string.debug_label_speed),
-                    value = String.format(Locale.US, "%.2fx", nowPlaying.playbackSpeed),
-                )
-                TelemetryRow(
-                    label = stringResource(R.string.debug_label_allowlist),
-                    value = if (allowedCount == 0) {
-                        stringResource(R.string.debug_allowlist_all)
-                    } else {
-                        stringResource(R.string.debug_allowlist_count, allowedCount)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaybackStateBadge(
-    isPlaying: Boolean,
-    hasTrack: Boolean,
-    pulseAlpha: Float,
-) {
-    val extendedColors = LocalExtendedColors.current
-    val (label, color, icon) = when {
-        isPlaying -> Triple(
-            stringResource(R.string.state_playing),
-            extendedColors.statusGranted,
-            Icons.Rounded.PlayCircle,
-        )
-        hasTrack -> Triple(
-            stringResource(R.string.state_paused),
-            MaterialTheme.colorScheme.secondary,
-            Icons.Rounded.PauseCircle,
-        )
-        else -> Triple(
-            stringResource(R.string.state_idle),
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            Icons.Rounded.MusicNote,
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = color.copy(alpha = 0.14f),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = color.copy(alpha = if (isPlaying) pulseAlpha else 1f),
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-            )
-        }
-    }
-}
 
 @Composable
 private fun TelemetryRow(
@@ -699,18 +383,18 @@ private fun SetupStatusCard(
     onGrantFullScreenIntent: () -> Unit,
     onGrantBatteryExemption: () -> Unit,
 ) {
+    val extendedColors = LocalExtendedColors.current
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("setup_status_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(8.dp),
+        colors = spotifyCardColors(),
+        elevation = spotifyCardElevation(),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -735,7 +419,7 @@ private fun SetupStatusCard(
                 onAction = onGrantNotificationAccess,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = extendedColors.divider)
 
             PermissionRow(
                 icon = Icons.Outlined.NotificationsActive,
@@ -746,7 +430,7 @@ private fun SetupStatusCard(
                 onAction = onGrantPostNotifications,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = extendedColors.divider)
 
             PermissionRow(
                 icon = Icons.Outlined.Fullscreen,
@@ -757,7 +441,7 @@ private fun SetupStatusCard(
                 onAction = onGrantFullScreenIntent,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = extendedColors.divider)
 
             PermissionRow(
                 icon = Icons.Outlined.BatteryChargingFull,
@@ -790,8 +474,8 @@ private fun PermissionRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(8.dp),
+                color = extendedColors.elevatedSurface,
             ) {
                 Box(
                     modifier = Modifier.size(40.dp),
@@ -800,7 +484,7 @@ private fun PermissionRow(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (granted) statusColor else MaterialTheme.colorScheme.primary,
+                        tint = statusColor,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -827,7 +511,7 @@ private fun PermissionRow(
                         },
                         contentDescription = stringResource(R.string.cd_permission_status),
                         tint = statusColor,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Text(
@@ -854,12 +538,9 @@ private fun PermissionRow(
             )
 
             if (granted) {
-                OutlinedButton(
+                SpotifySecondaryButton(
                     onClick = onAction,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag(buttonTag),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.testTag(buttonTag),
                 ) {
                     Text(
                         text = stringResource(R.string.action_open_settings),
@@ -867,15 +548,9 @@ private fun PermissionRow(
                     )
                 }
             } else {
-                FilledTonalButton(
+                SpotifyPrimaryButton(
                     onClick = onAction,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag(buttonTag),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
+                    modifier = Modifier.testTag(buttonTag),
                 ) {
                     Text(
                         text = stringResource(R.string.action_grant),
@@ -889,25 +564,25 @@ private fun PermissionRow(
 
 @Composable
 private fun OemReliabilityNoteCard() {
+    val extendedColors = LocalExtendedColors.current
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("oem_reliability_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(8.dp),
+        colors = spotifyCardColors(),
+        elevation = spotifyCardElevation(),
     ) {
         Row(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Icon(
                 imageVector = Icons.Outlined.Info,
                 contentDescription = stringResource(R.string.cd_oem_tip),
-                tint = MaterialTheme.colorScheme.tertiary,
+                tint = extendedColors.statusPending,
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .size(20.dp),
@@ -930,6 +605,7 @@ private fun OemReliabilityNoteCard() {
 
 @Composable
 private fun LyricsDiagnosticsCard(
+    nowPlaying: NowPlaying,
     cleaned: CleanedTrackMetadata?,
     syncState: SyncState,
     lyricsResult: LyricsResult,
@@ -940,18 +616,32 @@ private fun LyricsDiagnosticsCard(
 ) {
     val extendedColors = LocalExtendedColors.current
 
+    val sourceDisplay: String? = when (lyricsResult) {
+        is LyricsResult.Synced -> formatLyricsSourceLabel(
+            fromCache = lyricsResult.fromCache,
+            sourceName = lyricsResult.sourceName,
+        )
+        is LyricsResult.Plain -> formatLyricsSourceLabel(
+            fromCache = lyricsResult.fromCache,
+            sourceName = lyricsResult.sourceName,
+        )
+        is LyricsResult.NotFound -> formatLyricsSourceLabel(
+            fromCache = lyricsResult.fromCache,
+            sourceName = lyricsResult.sourceName,
+        )
+        else -> null
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("lyrics_diagnostics_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(8.dp),
+        colors = spotifyCardColors(),
+        elevation = spotifyCardElevation(),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -962,51 +652,37 @@ private fun LyricsDiagnosticsCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lyrics,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        tint = extendedColors.greenTextOrIcon,
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = stringResource(R.string.section_lyrics_diagnostics),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
 
-                val fromCache = when (lyricsResult) {
-                    is LyricsResult.Synced -> lyricsResult.fromCache
-                    is LyricsResult.Plain -> lyricsResult.fromCache
-                    is LyricsResult.NotFound -> lyricsResult.fromCache
-                    else -> null
-                }
-                if (fromCache != null) {
-                    val chipColor = if (fromCache) {
-                        extendedColors.statusGranted
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
+                if (sourceDisplay != null) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = chipColor.copy(alpha = 0.14f),
+                        shape = CircleShape,
+                        color = extendedColors.statusGranted.copy(alpha = 0.16f),
+                        modifier = Modifier.testTag("lyrics_source_badge"),
                     ) {
                         Text(
-                            text = if (fromCache) {
-                                stringResource(R.string.lyrics_source_cache)
-                            } else {
-                                stringResource(R.string.lyrics_source_network)
-                            },
+                            text = sourceDisplay,
                             style = MaterialTheme.typography.labelSmall,
-                            color = chipColor,
+                            color = extendedColors.statusGranted,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                 }
             }
 
-            // Status summary
             when (lyricsResult) {
                 LyricsResult.Idle -> {
                     Text(
@@ -1023,7 +699,7 @@ private fun LyricsDiagnosticsCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = SpotifyGreen,
                         )
                         Text(
                             text = stringResource(R.string.lyrics_status_loading),
@@ -1040,8 +716,8 @@ private fun LyricsDiagnosticsCard(
                         modifier = Modifier.testTag("lyrics_status_text"),
                     )
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp),
+                        color = extendedColors.elevatedSurface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -1057,7 +733,7 @@ private fun LyricsDiagnosticsCard(
                             Text(
                                 text = currentText,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = extendedColors.greenTextOrIcon,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("debug_live_lyric_current"),
@@ -1078,12 +754,12 @@ private fun LyricsDiagnosticsCard(
                     Text(
                         text = stringResource(R.string.lyrics_status_plain, lyricsResult.lines.size),
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.secondary,
+                        color = extendedColors.statusPending,
                         modifier = Modifier.testTag("lyrics_status_text"),
                     )
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp),
+                        color = extendedColors.elevatedSurface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -1118,13 +794,31 @@ private fun LyricsDiagnosticsCard(
                     Text(
                         text = stringResource(R.string.lyrics_status_error, lyricsResult.message),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.secondary,
+                        color = extendedColors.error,
                         modifier = Modifier.testTag("lyrics_status_text"),
                     )
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val helperParts = buildList {
+                if (nowPlaying.title.isNotBlank()) add(nowPlaying.title)
+                if (nowPlaying.artist.isNotBlank()) add(nowPlaying.artist)
+                if (sourceDisplay != null) {
+                    add(stringResource(R.string.lyrics_preview_source_prefix, sourceDisplay))
+                }
+            }
+            if (helperParts.isNotEmpty()) {
+                Text(
+                    text = helperParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("lyrics_preview_helper_line"),
+                )
+            }
+
+            HorizontalDivider(color = extendedColors.divider)
 
             if (cleaned != null) {
                 TelemetryRow(
@@ -1138,16 +832,11 @@ private fun LyricsDiagnosticsCard(
                 valueTag = "lyrics_cache_count_value",
             )
 
-            FilledTonalButton(
+            SpotifyPrimaryButton(
                 onClick = onOpenLiveLyrics,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
                     .testTag("open_live_lyrics_button"),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lyrics,
@@ -1163,14 +852,15 @@ private fun LyricsDiagnosticsCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
+                SpotifySecondaryButton(
                     onClick = onRefetch,
                     modifier = Modifier
-                        .height(48.dp)
+                        .weight(1f)
                         .testTag("refetch_lyrics_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
@@ -1178,15 +868,20 @@ private fun LyricsDiagnosticsCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.action_refetch))
+                    Text(
+                        text = stringResource(R.string.action_retry_lyrics),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
+
+                SpotifySecondaryButton(
                     onClick = onClearCache,
                     modifier = Modifier
-                        .height(48.dp)
+                        .weight(1f)
                         .testTag("clear_cache_button"),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
@@ -1194,10 +889,32 @@ private fun LyricsDiagnosticsCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.action_clear_cache))
+                    Text(
+                        text = stringResource(R.string.action_clear_cache),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun formatLyricsSourceLabel(
+    fromCache: Boolean,
+    sourceName: String,
+): String {
+    return when {
+        fromCache && sourceName.isNotBlank() ->
+            stringResource(R.string.lyrics_source_cache_with_provider, sourceName)
+        fromCache ->
+            stringResource(R.string.lyrics_source_cache)
+        sourceName.isNotBlank() ->
+            sourceName
+        else ->
+            stringResource(R.string.lyrics_source_network)
     }
 }
 
@@ -1209,18 +926,18 @@ private fun SyncOffsetCard(
     onOffsetChange: (Int) -> Unit,
     onReset: () -> Unit,
 ) {
+    val extendedColors = LocalExtendedColors.current
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("sync_offset_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(8.dp),
+        colors = spotifyCardColors(),
+        elevation = spotifyCardElevation(),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1235,12 +952,12 @@ private fun SyncOffsetCard(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        tint = extendedColors.greenTextOrIcon,
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = stringResource(R.string.section_sync_offset),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -1249,7 +966,7 @@ private fun SyncOffsetCard(
                 Text(
                     text = formatted,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = extendedColors.greenTextOrIcon,
                     modifier = Modifier.testTag("sync_offset_value"),
                 )
             }
@@ -1262,7 +979,7 @@ private fun SyncOffsetCard(
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (hasActiveSong) {
-                    MaterialTheme.colorScheme.primary
+                    extendedColors.greenTextOrIcon
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
@@ -1288,6 +1005,7 @@ private fun SyncOffsetCard(
                     onOffsetChange(snapped)
                 },
                 valueRange = SongOffsetRepository.MIN_OFFSET_MS.toFloat()..SongOffsetRepository.MAX_OFFSET_MS.toFloat(),
+                colors = spotifySliderColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sync_offset_slider"),
@@ -1303,14 +1021,15 @@ private fun SyncOffsetCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(
+                SpotifySecondaryButton(
                     onClick = onReset,
                     enabled = hasActiveSong && offsetMs != 0,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("sync_offset_reset_button"),
+                    modifier = Modifier.testTag("sync_offset_reset_button"),
                 ) {
-                    Text(text = stringResource(R.string.action_reset))
+                    Text(
+                        text = stringResource(R.string.action_reset),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
                 Text(
                     text = "+5000 ms",
@@ -1328,6 +1047,7 @@ private fun CrashReportCard(
     onCopy: () -> Unit,
     onClear: () -> Unit,
 ) {
+    val extendedColors = LocalExtendedColors.current
     var copied by remember(crashTrace) { mutableStateOf(false) }
     val verticalScroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
@@ -1336,14 +1056,15 @@ private fun CrashReportCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("crash_report_card"),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f),
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+        elevation = spotifyCardElevation(),
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -1354,7 +1075,7 @@ private fun CrashReportCard(
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = stringResource(R.string.cd_crash_report),
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = extendedColors.error,
                     modifier = Modifier.size(22.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -1372,9 +1093,8 @@ private fun CrashReportCard(
             }
 
             Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.background,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 120.dp, max = 260.dp)
@@ -1401,14 +1121,13 @@ private fun CrashReportCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalButton(
+                SpotifyPrimaryButton(
                     onClick = {
                         onCopy()
                         copied = true
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("copy_crash_log_button"),
                 ) {
                     Icon(
@@ -1425,12 +1144,9 @@ private fun CrashReportCard(
                     )
                 }
 
-                OutlinedButton(
+                SpotifySecondaryButton(
                     onClick = onClear,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("clear_crash_log_button"),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.testTag("clear_crash_log_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.action_clear),
@@ -1440,11 +1156,4 @@ private fun CrashReportCard(
             }
         }
     }
-}
-
-private fun formatDurationMs(durationMs: Long): String {
-    val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }

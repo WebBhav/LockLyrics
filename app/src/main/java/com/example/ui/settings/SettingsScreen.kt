@@ -1,7 +1,7 @@
 package com.example.ui.settings
 
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -21,46 +22,46 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +76,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.lyrics.LrcMuxProvider
+import com.example.data.lyrics.ProviderResult
+import com.example.data.lyrics.ProviderTestOutcome
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.settings.AppSettings
 import com.example.data.settings.LyricsStyle
@@ -83,10 +87,19 @@ import com.example.domain.lyrics.PunctuationMode
 import com.example.ui.lockscreen.LockScreenLyricsActivity
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.SpotifyGreen
+import com.example.ui.theme.SpotifyPillSelector
+import com.example.ui.theme.SpotifyPrimaryButton
+import com.example.ui.theme.SpotifySecondaryButton
+import com.example.ui.theme.spotifyCardColors
+import com.example.ui.theme.spotifyCardElevation
+import com.example.ui.theme.spotifyCheckboxColors
+import com.example.ui.theme.spotifyFilterChipColors
+import com.example.ui.theme.spotifySliderColors
+import com.example.ui.theme.spotifySwitchColors
 import com.example.util.PermissionHelper
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -96,6 +109,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val extendedColors = LocalExtendedColors.current
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissionsAndApps(context)
@@ -121,7 +135,7 @@ fun SettingsScreen(
                     .padding(innerPadding)
                     .testTag("settings_list"),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 item(key = "settings_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -144,15 +158,13 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_lockscreen_card"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = spotifyCardColors(),
+                        elevation = spotifyCardElevation(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -161,7 +173,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = extendedColors.greenTextOrIcon,
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Text(
@@ -199,52 +211,49 @@ fun SettingsScreen(
                                     onCheckedChange = { enabled ->
                                         viewModel.setLockScreenActivityEnabled(context, enabled)
                                     },
+                                    colors = spotifySwitchColors(),
                                     modifier = Modifier.testTag("settings_fullscreen_switch"),
                                 )
                             }
 
                             if (state.settings.lockScreenActivityEnabled && !state.permissions.fullScreenIntentAllowed) {
                                 Surface(
-                                    shape = MaterialTheme.shapes.medium,
+                                    shape = RoundedCornerShape(8.dp),
                                     color = extendedColors.statusPending.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, extendedColors.statusPending.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Row(
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = extendedColors.statusPending,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_fsi_warning),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.WarningAmber,
-                                                contentDescription = null,
-                                                tint = extendedColors.statusPending,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.settings_fsi_warning),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
-                                        TextButton(
+                                        )
+                                        SpotifyPrimaryButton(
                                             onClick = { PermissionHelper.openFullScreenIntentSettings(context) },
-                                            modifier = Modifier
-                                                .height(48.dp)
-                                                .testTag("settings_grant_fsi_button"),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                            modifier = Modifier.testTag("settings_grant_fsi_button"),
                                         ) {
-                                            Text(stringResource(R.string.action_grant))
+                                            Text(
+                                                text = stringResource(R.string.action_grant),
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
                                         }
                                     }
                                 }
                             }
 
-                            FilledTonalButton(
+                            SpotifyPrimaryButton(
                                 onClick = {
                                     context.startActivity(
                                         Intent(context, LockScreenLyricsActivity::class.java)
@@ -252,12 +261,7 @@ fun SettingsScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
                                     .testTag("preview_lockscreen_button"),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Fullscreen,
@@ -265,80 +269,142 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = stringResource(R.string.action_preview_lockscreen))
+                                Text(
+                                    text = stringResource(R.string.action_preview_lockscreen),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
                             }
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = extendedColors.divider)
 
                             // Lyrics Style: Word by word / Full lines
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
                                     text = stringResource(R.string.settings_lyrics_style),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                SingleChoiceSegmentedButtonRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("lyrics_style_selector"),
-                                ) {
-                                    val styles = listOf(
-                                        LyricsStyle.WORD_BY_WORD to R.string.lyrics_style_word_by_word,
-                                        LyricsStyle.FULL_LINES to R.string.lyrics_style_full_lines,
-                                    )
-                                    styles.forEachIndexed { index, (style, labelRes) ->
-                                        SegmentedButton(
-                                            selected = state.settings.lyricsStyle == style,
-                                            onClick = { viewModel.setLyricsStyle(style) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = styles.size,
-                                            ),
-                                            modifier = Modifier.testTag(
-                                                "lyrics_style_${style.name.lowercase()}"
-                                            ),
-                                        ) {
-                                            Text(stringResource(labelRes))
-                                        }
-                                    }
-                                }
+                                SpotifyPillSelector(
+                                    options = listOf(
+                                        LyricsStyle.WORD_BY_WORD to stringResource(R.string.lyrics_style_word_by_word),
+                                        LyricsStyle.FULL_LINES to stringResource(R.string.lyrics_style_full_lines),
+                                    ),
+                                    selected = state.settings.lyricsStyle,
+                                    onSelect = { viewModel.setLyricsStyle(it) },
+                                    optionTestTag = { "lyrics_style_${it.name.lowercase()}" },
+                                    modifier = Modifier.testTag("lyrics_style_selector"),
+                                )
                             }
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = extendedColors.divider)
+
+                            // Words on screen: 2 / 3 / 4 / 5 (default 4)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_words_on_screen),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                SpotifyPillSelector(
+                                    options = listOf(2, 3, 4, 5).map { it to it.toString() },
+                                    selected = state.settings.wordsOnScreen,
+                                    onSelect = { viewModel.setWordsOnScreen(it) },
+                                    optionTestTag = { "words_on_screen_$it" },
+                                    modifier = Modifier.testTag("words_on_screen_selector"),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_words_on_screen_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            HorizontalDivider(color = extendedColors.divider)
+
+                            // Speed lines: On / Off (default Off)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_speed_lines_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_speed_lines_desc),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.settings.speedLinesEnabled,
+                                    onCheckedChange = { viewModel.setSpeedLinesEnabled(it) },
+                                    colors = spotifySwitchColors(),
+                                    modifier = Modifier.testTag("settings_speed_lines_switch"),
+                                )
+                            }
+
+                            HorizontalDivider(color = extendedColors.divider)
+
+                            // Tilt parallax: On / Off (default Off)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_tilt_parallax_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_tilt_parallax_desc),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.settings.tiltParallaxEnabled,
+                                    onCheckedChange = { viewModel.setTiltParallaxEnabled(it) },
+                                    colors = spotifySwitchColors(),
+                                    modifier = Modifier.testTag("settings_tilt_parallax_switch"),
+                                )
+                            }
+
+                            HorizontalDivider(color = extendedColors.divider)
 
                             // Punctuation: Minimal / None / Original (default Minimal)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
                                     text = stringResource(R.string.settings_punctuation_mode),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                SingleChoiceSegmentedButtonRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("punctuation_mode_selector"),
-                                ) {
-                                    val modes = listOf(
-                                        PunctuationMode.MINIMAL to R.string.punctuation_minimal,
-                                        PunctuationMode.NONE to R.string.punctuation_none,
-                                        PunctuationMode.ORIGINAL to R.string.punctuation_original,
-                                    )
-                                    modes.forEachIndexed { index, (mode, labelRes) ->
-                                        SegmentedButton(
-                                            selected = state.settings.punctuationMode == mode,
-                                            onClick = { viewModel.setPunctuationMode(mode) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = modes.size,
-                                            ),
-                                            modifier = Modifier.testTag(
-                                                "punctuation_mode_${mode.name.lowercase()}"
-                                            ),
-                                        ) {
-                                            Text(stringResource(labelRes))
-                                        }
-                                    }
-                                }
+                                SpotifyPillSelector(
+                                    options = listOf(
+                                        PunctuationMode.MINIMAL to stringResource(R.string.punctuation_minimal),
+                                        PunctuationMode.NONE to stringResource(R.string.punctuation_none),
+                                        PunctuationMode.ORIGINAL to stringResource(R.string.punctuation_original),
+                                    ),
+                                    selected = state.settings.punctuationMode,
+                                    onSelect = { viewModel.setPunctuationMode(it) },
+                                    optionTestTag = { "punctuation_mode_${it.name.lowercase()}" },
+                                    modifier = Modifier.testTag("punctuation_mode_selector"),
+                                )
                                 val punctDescRes = when (state.settings.punctuationMode) {
                                     PunctuationMode.MINIMAL -> R.string.punctuation_desc_minimal
                                     PunctuationMode.NONE -> R.string.punctuation_desc_none
@@ -351,41 +417,25 @@ fun SettingsScreen(
                                 )
                             }
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = extendedColors.divider)
 
-                            // Edge glow: On / Off (auto-off when Battery Saver is active) + Corner Radius
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Edge glow: On / Off (auto-off in Battery Saver) + Corner Radius
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
                                     text = stringResource(R.string.settings_edge_glow),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                SingleChoiceSegmentedButtonRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("edge_glow_selector"),
-                                ) {
-                                    val options = listOf(
-                                        true to R.string.edge_glow_on,
-                                        false to R.string.edge_glow_off,
-                                    )
-                                    options.forEachIndexed { index, (enabled, labelRes) ->
-                                        SegmentedButton(
-                                            selected = state.settings.edgeGlowEnabled == enabled,
-                                            onClick = { viewModel.setEdgeGlowEnabled(enabled) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = options.size,
-                                            ),
-                                            modifier = Modifier.testTag(
-                                                if (enabled) "edge_glow_on" else "edge_glow_off"
-                                            ),
-                                        ) {
-                                            Text(stringResource(labelRes))
-                                        }
-                                    }
-                                }
-
+                                SpotifyPillSelector(
+                                    options = listOf(
+                                        true to stringResource(R.string.edge_glow_on),
+                                        false to stringResource(R.string.edge_glow_off),
+                                    ),
+                                    selected = state.settings.edgeGlowEnabled,
+                                    onSelect = { viewModel.setEdgeGlowEnabled(it) },
+                                    optionTestTag = { if (it) "edge_glow_on" else "edge_glow_off" },
+                                    modifier = Modifier.testTag("edge_glow_selector"),
+                                )
                                 Text(
                                     text = stringResource(R.string.settings_edge_glow_desc),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -416,7 +466,7 @@ fun SettingsScreen(
                                         Text(
                                             text = "${state.settings.cornerRadiusDp.roundToInt()} dp",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = extendedColors.greenTextOrIcon,
                                             modifier = Modifier.testTag("corner_radius_value"),
                                         )
                                     }
@@ -431,6 +481,7 @@ fun SettingsScreen(
                                             viewModel.setCornerRadiusDp(raw.roundToInt().toFloat())
                                         },
                                         valueRange = AppSettings.MIN_CORNER_RADIUS_DP..AppSettings.MAX_CORNER_RADIUS_DP,
+                                        colors = spotifySliderColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("corner_radius_slider"),
@@ -438,7 +489,7 @@ fun SettingsScreen(
                                 }
                             }
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = extendedColors.divider)
 
                             // Mode B: Ongoing public lock-screen notification
                             Row(
@@ -459,7 +510,7 @@ fun SettingsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.NotificationsActive,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = extendedColors.greenTextOrIcon,
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Text(
@@ -479,6 +530,7 @@ fun SettingsScreen(
                                     onCheckedChange = { enabled ->
                                         viewModel.setOngoingNotificationEnabled(context, enabled)
                                     },
+                                    colors = spotifySwitchColors(),
                                     modifier = Modifier.testTag("settings_ongoing_notif_switch"),
                                 )
                             }
@@ -492,15 +544,13 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_appearance_card"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = spotifyCardColors(),
+                        elevation = spotifyCardElevation(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -509,7 +559,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Palette,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = extendedColors.greenTextOrIcon,
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Text(
@@ -519,32 +569,19 @@ fun SettingsScreen(
                                 )
                             }
 
-                            SingleChoiceSegmentedButtonRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("theme_mode_selector"),
-                            ) {
-                                val modes = listOf(
-                                    ThemeMode.SYSTEM to R.string.theme_system,
-                                    ThemeMode.DARK to R.string.theme_dark,
-                                    ThemeMode.LIGHT to R.string.theme_light,
-                                )
-                                modes.forEachIndexed { index, (mode, labelRes) ->
-                                    SegmentedButton(
-                                        selected = state.settings.themeMode == mode,
-                                        onClick = { viewModel.setThemeMode(mode) },
-                                        shape = SegmentedButtonDefaults.itemShape(
-                                            index = index,
-                                            count = modes.size,
-                                        ),
-                                        modifier = Modifier.testTag("theme_option_${mode.name.lowercase()}"),
-                                    ) {
-                                        Text(stringResource(labelRes))
-                                    }
-                                }
-                            }
+                            SpotifyPillSelector(
+                                options = listOf(
+                                    ThemeMode.DARK to stringResource(R.string.theme_dark),
+                                    ThemeMode.LIGHT to stringResource(R.string.theme_light),
+                                    ThemeMode.SYSTEM to stringResource(R.string.theme_system),
+                                ),
+                                selected = state.settings.themeMode,
+                                onSelect = { viewModel.setThemeMode(it) },
+                                optionTestTag = { "theme_option_${it.name.lowercase()}" },
+                                modifier = Modifier.testTag("theme_mode_selector"),
+                            )
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = extendedColors.divider)
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -558,7 +595,7 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.FormatSize,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = extendedColors.greenTextOrIcon,
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Text(
@@ -570,7 +607,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "${state.settings.fontSizeSp.roundToInt()} sp",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = extendedColors.greenTextOrIcon,
                                     modifier = Modifier.testTag("font_size_value"),
                                 )
                             }
@@ -581,14 +618,15 @@ fun SettingsScreen(
                                     viewModel.setFontSizeSp(raw.roundToInt().toFloat())
                                 },
                                 valueRange = 18f..44f,
+                                colors = spotifySliderColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("font_size_slider"),
                             )
 
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(8.dp),
+                                color = extendedColors.elevatedSurface,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
@@ -608,7 +646,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. Per-Song Lyric Sync Offset (-5000..+5000 ms, 50 ms steps)
+                // 4. Per-Song Lyric Sync Offset (-5000..+5000 ms, 50 ms steps)
                 item(key = "sync_offset_settings") {
                     val hasActiveSong = state.activeSongKey.isNotBlank()
                     val offset = state.activeSongOffsetMs
@@ -616,14 +654,12 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_offset_card"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = spotifyCardColors(),
+                        elevation = spotifyCardElevation(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
@@ -638,7 +674,7 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Tune,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = extendedColors.greenTextOrIcon,
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Text(
@@ -650,7 +686,7 @@ fun SettingsScreen(
                                 Text(
                                     text = if (offset > 0) "+$offset ms" else "$offset ms",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = extendedColors.greenTextOrIcon,
                                     modifier = Modifier.testTag("settings_offset_value"),
                                 )
                             }
@@ -663,7 +699,7 @@ fun SettingsScreen(
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (hasActiveSong) {
-                                    MaterialTheme.colorScheme.primary
+                                    extendedColors.greenTextOrIcon
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -689,6 +725,7 @@ fun SettingsScreen(
                                     viewModel.setCurrentSongOffsetMs(snapped)
                                 },
                                 valueRange = SongOffsetRepository.MIN_OFFSET_MS.toFloat()..SongOffsetRepository.MAX_OFFSET_MS.toFloat(),
+                                colors = spotifySliderColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("settings_offset_slider"),
@@ -704,14 +741,15 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                TextButton(
+                                SpotifySecondaryButton(
                                     onClick = { viewModel.resetCurrentSongOffsetMs() },
                                     enabled = hasActiveSong && offset != 0,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("settings_offset_reset"),
+                                    modifier = Modifier.testTag("settings_offset_reset"),
                                 ) {
-                                    Text(stringResource(R.string.action_reset))
+                                    Text(
+                                        text = stringResource(R.string.action_reset),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
                                 }
                                 Text(
                                     text = "+5000 ms",
@@ -723,20 +761,18 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. Per-App Allowlist Header & Filter
+                // 5. Per-App Allowlist Header & Filter
                 item(key = "allowlist_header") {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_allowlist_card"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = spotifyCardColors(),
+                        elevation = spotifyCardElevation(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
@@ -751,7 +787,7 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Apps,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = extendedColors.greenTextOrIcon,
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Text(
@@ -762,13 +798,15 @@ fun SettingsScreen(
                                 }
 
                                 if (state.settings.allowedPackages.isNotEmpty()) {
-                                    TextButton(
+                                    SpotifySecondaryButton(
                                         onClick = { viewModel.allowAllApps() },
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("allowlist_reset_all_button"),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.testTag("allowlist_reset_all_button"),
                                     ) {
-                                        Text(stringResource(R.string.action_allow_all))
+                                        Text(
+                                            text = stringResource(R.string.action_allow_all),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
                                     }
                                 }
                             }
@@ -810,6 +848,12 @@ fun SettingsScreen(
                                     }
                                 },
                                 singleLine = true,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = SpotifyGreen,
+                                    unfocusedBorderColor = extendedColors.divider,
+                                    cursorColor = SpotifyGreen,
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("allowlist_search_input"),
@@ -820,12 +864,18 @@ fun SettingsScreen(
                                     selected = !state.showAllInstalledApps,
                                     onClick = { viewModel.setShowAllInstalledApps(false) },
                                     label = { Text(stringResource(R.string.filter_music_apps)) },
+                                    shape = CircleShape,
+                                    border = null,
+                                    colors = spotifyFilterChipColors(),
                                     modifier = Modifier.testTag("filter_music_apps_chip"),
                                 )
                                 FilterChip(
                                     selected = state.showAllInstalledApps,
                                     onClick = { viewModel.setShowAllInstalledApps(true) },
                                     label = { Text(stringResource(R.string.filter_all_apps)) },
+                                    shape = CircleShape,
+                                    border = null,
+                                    colors = spotifyFilterChipColors(),
                                     modifier = Modifier.testTag("filter_all_apps_chip"),
                                 )
                             }
@@ -842,7 +892,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
+                                color = SpotifyGreen,
                                 modifier = Modifier.size(28.dp),
                             )
                         }
@@ -873,18 +923,16 @@ fun SettingsScreen(
                     }
                 }
 
-                // 5. Reliability & Cache Footer
+                // 6. Reliability & Cache Footer
                 item(key = "reliability_footer") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = spotifyCardColors(),
+                        elevation = spotifyCardElevation(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
@@ -895,6 +943,7 @@ fun SettingsScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.BatteryChargingFull,
@@ -918,14 +967,17 @@ fun SettingsScreen(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = stringResource(R.string.status_granted),
                                         tint = extendedColors.statusGranted,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 } else {
-                                    FilledTonalButton(
+                                    SpotifyPrimaryButton(
                                         onClick = { PermissionHelper.openBatteryOptimizationSettings(context) },
-                                        modifier = Modifier.height(48.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                     ) {
-                                        Text(stringResource(R.string.action_grant))
+                                        Text(
+                                            text = stringResource(R.string.action_grant),
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
                                     }
                                 }
                             }
@@ -936,7 +988,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(color = extendedColors.divider)
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -951,12 +1003,9 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                OutlinedButton(
+                                SpotifySecondaryButton(
                                     onClick = { viewModel.clearLyricsCache() },
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("settings_clear_cache_button"),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.testTag("settings_clear_cache_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
@@ -964,12 +1013,292 @@ fun SettingsScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.action_clear_cache))
+                                    Text(
+                                        text = stringResource(R.string.action_clear_cache),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
                                 }
                             }
                         }
                     }
                 }
+
+                // 7. Advanced (collapsed by default — holds Lyrics sources & live provider tester)
+                item(key = "advanced_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_advanced_card"),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = spotifyCardColors(),
+                            elevation = spotifyCardElevation(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable { advancedExpanded = !advancedExpanded }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .testTag("settings_advanced_toggle"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_section_advanced),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_advanced_subtitle),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (advancedExpanded) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                    contentDescription = stringResource(
+                                        if (advancedExpanded) {
+                                            R.string.cd_collapse_advanced
+                                        } else {
+                                            R.string.cd_expand_advanced
+                                        }
+                                    ),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = advancedExpanded) {
+                            LyricsSourcesCard(
+                                providers = state.configuredProviders,
+                                fallbackEnabled = state.settings.fallbackLyricsEnabled,
+                                hasActiveSong = state.activeSongKey.isNotBlank(),
+                                isTesting = state.isTestingProviders,
+                                testTrackLabel = state.providerTestTrackLabel,
+                                testResults = state.providerTestResults,
+                                onToggleFallback = { viewModel.setFallbackLyricsEnabled(it) },
+                                onTestCurrentSong = { viewModel.testProvidersWithCurrentSong() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSourcesCard(
+    providers: List<String>,
+    fallbackEnabled: Boolean,
+    hasActiveSong: Boolean,
+    isTesting: Boolean,
+    testTrackLabel: String,
+    testResults: List<ProviderTestOutcome>,
+    onToggleFallback: (Boolean) -> Unit,
+    onTestCurrentSong: () -> Unit,
+) {
+    val extendedColors = LocalExtendedColors.current
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_lyrics_sources_card"),
+        shape = RoundedCornerShape(8.dp),
+        colors = spotifyCardColors(),
+        elevation = spotifyCardElevation(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudQueue,
+                    contentDescription = null,
+                    tint = extendedColors.greenTextOrIcon,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = stringResource(R.string.settings_section_lyrics_sources),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            // Fallback lyrics source: On / Off (default On)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_fallback_source_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_fallback_source_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = fallbackEnabled,
+                    onCheckedChange = onToggleFallback,
+                    colors = spotifySwitchColors(),
+                    modifier = Modifier.testTag("settings_fallback_source_switch"),
+                )
+            }
+
+            HorizontalDivider(color = extendedColors.divider)
+
+            // Provider list with live test results
+            val resultsByProvider = testResults.associateBy { it.providerName }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                providers.forEachIndexed { idx, providerName ->
+                    val isFallback = idx > 0 || providerName == LrcMuxProvider.PROVIDER_NAME
+                    val isEnabled = !isFallback || fallbackEnabled
+                    val testOutcome = resultsByProvider[providerName]
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = extendedColors.elevatedSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("provider_row_${providerName.lowercase()}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = providerName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = when {
+                                        !isEnabled -> stringResource(R.string.settings_provider_disabled)
+                                        isFallback -> stringResource(R.string.settings_provider_fallback_role)
+                                        else -> stringResource(R.string.settings_provider_primary_role)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isEnabled) {
+                                        extendedColors.greenTextOrIcon
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+
+                            if (testOutcome != null) {
+                                val (statusText, statusColor) = when (val res = testOutcome.result) {
+                                    is ProviderResult.Synced ->
+                                        stringResource(R.string.provider_result_synced) to extendedColors.statusGranted
+                                    is ProviderResult.PlainOnly ->
+                                        stringResource(R.string.provider_result_plain) to extendedColors.statusPending
+                                    ProviderResult.Instrumental ->
+                                        stringResource(R.string.provider_result_instrumental) to MaterialTheme.colorScheme.onSurfaceVariant
+                                    ProviderResult.NotFound ->
+                                        stringResource(R.string.provider_result_not_found) to MaterialTheme.colorScheme.onSurfaceVariant
+                                    is ProviderResult.Error ->
+                                        stringResource(R.string.provider_result_error, res.reason) to extendedColors.error
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = statusColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${testOutcome.elapsedMs} ms",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (testTrackLabel.isNotBlank() && (isTesting || testResults.isNotEmpty())) {
+                Text(
+                    text = if (isTesting) {
+                        stringResource(R.string.settings_test_sources_testing)
+                    } else {
+                        stringResource(R.string.settings_test_sources_tested_for, testTrackLabel)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (!hasActiveSong) {
+                Text(
+                    text = stringResource(R.string.settings_test_sources_no_song),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            SpotifySecondaryButton(
+                onClick = onTestCurrentSong,
+                enabled = hasActiveSong && !isTesting,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("test_lyrics_sources_button"),
+            ) {
+                if (isTesting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = SpotifyGreen,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Science,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.action_test_with_current_song),
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
     }
@@ -984,20 +1313,12 @@ private fun AllowlistAppRow(
     val extendedColors = LocalExtendedColors.current
 
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(8.dp),
         color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            extendedColors.elevatedSurface
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surface
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
@@ -1006,13 +1327,14 @@ private fun AllowlistAppRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Checkbox(
                 checked = isSelected,
                 onCheckedChange = { onToggle() },
+                colors = spotifyCheckboxColors(),
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -1031,7 +1353,7 @@ private fun AllowlistAppRow(
                     )
                     if (app.wasDetected) {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = CircleShape,
                             color = extendedColors.statusGranted.copy(alpha = 0.16f),
                         ) {
                             Text(
