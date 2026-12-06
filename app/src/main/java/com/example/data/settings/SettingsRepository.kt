@@ -54,8 +54,8 @@ data class AppSettings(
     val ongoingNotificationEnabled: Boolean = true,
     val fallbackLyricsEnabled: Boolean = true,
     val wordsOnScreen: Int = DEFAULT_WORDS_ON_SCREEN,
-    val speedLinesEnabled: Boolean = false,
-    val tiltParallaxEnabled: Boolean = false,
+    val depthDustEnabled: Boolean = true,
+    val tiltParallaxEnabled: Boolean = true,
 ) {
     fun isPackageAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false
@@ -67,6 +67,13 @@ data class AppSettings(
      */
     fun isEdgeGlowActive(isBatterySaverOn: Boolean): Boolean {
         return edgeGlowEnabled && !isBatterySaverOn
+    }
+
+    /**
+     * Depth dust is automatically disabled whenever Android Battery Saver is active.
+     */
+    fun isDepthDustActive(isBatterySaverOn: Boolean): Boolean {
+        return depthDustEnabled && !isBatterySaverOn
     }
 
     companion object {
@@ -94,7 +101,7 @@ class SettingsRepository(private val context: Context) {
         val ONGOING_NOTIFICATION_ENABLED = booleanPreferencesKey("ongoing_notification_enabled")
         val FALLBACK_LYRICS_ENABLED = booleanPreferencesKey("fallback_lyrics_enabled")
         val WORDS_ON_SCREEN = intPreferencesKey("words_on_screen")
-        val SPEED_LINES_ENABLED = booleanPreferencesKey("speed_lines_enabled")
+        val DEPTH_DUST_ENABLED = booleanPreferencesKey("depth_dust_enabled")
         val TILT_PARALLAX_ENABLED = booleanPreferencesKey("tilt_parallax_enabled")
     }
 
@@ -136,8 +143,8 @@ class SettingsRepository(private val context: Context) {
                             AppSettings.MIN_WORDS_ON_SCREEN,
                             AppSettings.MAX_WORDS_ON_SCREEN,
                         ),
-                    speedLinesEnabled = prefs[Keys.SPEED_LINES_ENABLED] ?: false,
-                    tiltParallaxEnabled = prefs[Keys.TILT_PARALLAX_ENABLED] ?: false,
+                    depthDustEnabled = prefs[Keys.DEPTH_DUST_ENABLED] ?: true,
+                    tiltParallaxEnabled = prefs[Keys.TILT_PARALLAX_ENABLED] ?: true,
                 )
             }
     }
@@ -214,9 +221,9 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setSpeedLinesEnabled(enabled: Boolean) {
+    suspend fun setDepthDustEnabled(enabled: Boolean) {
         context.lockLyricsDataStore.edit { prefs ->
-            prefs[Keys.SPEED_LINES_ENABLED] = enabled
+            prefs[Keys.DEPTH_DUST_ENABLED] = enabled
         }
     }
 

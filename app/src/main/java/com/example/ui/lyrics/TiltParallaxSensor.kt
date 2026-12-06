@@ -1,43 +1,140 @@
 package com.example.ui.lyrics
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.PowerManager
 import android.view.Surface
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.exp
 
-private const val TILT_LOW_PASS_ALPHA = 0.14f
-private const val TILT_BASELINE_DRIFT_ALPHA = 0.004f
-private const val ROTATION_MAX_RAD = 0.44f // ~25 degrees full tilt
+private const val TILT_LOW_PASS_ALPHA = 0.16f
+private const val TILT_BASELINE_TAU_SEC = 3.0f // 3-second high-pass re-centering baseline
+private const val ROTATION_MAX_RAD = 0.42f // ~24 degrees full tilt
 private const val ACCEL_GRAVITY = 9.81f
-private const val ACCEL_MAX_TILT = 0.45f
+private const val ACCEL_MAX_TILT = 0.42f
+
+/**
+ * Returns true if the device provides either [Sensor.TYPE_GAME_ROTATION_VECTOR] or
+ * [Sensor.TYPE_ACCELEROMETER] for tilt parallax. Never throws.
+ */
+fun hasTiltParallaxSensor(context: Context): Boolean {
+    return runCatching {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            ?: return false
+        sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) != null ||
+            sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+    }.getOrDefault(false)
+}
 
 /**
  * Observes phone tilt via [Sensor.TYPE_GAME_ROTATION_VECTOR] (falling back to
  * [Sensor.TYPE_ACCELEROMETER]) and outputs a low-pass filtered normalized tilt vector
- * in `[-1f, 1f]` along screen X and Y axes.
+ * in `[-1f, 1f]` relative to a slowly re-centering baseline (high-pass time constant ~3 s)
+ * so the view returns smoothly to center whenever the phone lies still.
  *
- * When [enabled] is `false`, registers no sensors and returns [Offset.Zero].
- * All sensor calls are wrapped in `runCatching` so missing hardware or OEM quirks
- * can never throw on the UI thread.
+ * Registers the sensor ONLY while [enabled] is true, the activity lifecycle is RESUMED,
+ * and the screen is interactive/on. Immediately unregisters on ON_PAUSE, screen off,
+ * or dispose. Never throws on the UI thread.
  */
 @Composable
 fun rememberTiltParallax(enabled: Boolean): State<Offset> {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val tiltState = remember { mutableStateOf(Offset.Zero) }
 
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var isScreenOn by remember(context) {
+        mutableStateOf(
+            runCatching {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isInteractive ?: true
+            }.getOrDefault(true)
+        )
+    }
+
+    // Track activity resume/pause strictly so sensor unregisters in onPause
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    isScreenOn = runCatching {
+                        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        pm?.isInteractive ?: true
+                    }.getOrDefault(true)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    isResumed = false
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Track screen on/off broadcasts so sensor never runs while the display is off
     DisposableEffect(context, enabled) {
         if (!enabled) {
+            return@DisposableEffect onDispose {}
+        }
+        val screenReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON -> isScreenOn = true
+                    Intent.ACTION_SCREEN_OFF -> isScreenOn = false
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        val receiverRegistered = runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+
+        onDispose {
+            if (receiverRegistered) {
+                runCatching { context.unregisterReceiver(screenReceiver) }
+            }
+        }
+    }
+
+    val shouldListen = enabled && isResumed && isScreenOn
+
+    DisposableEffect(context, shouldListen) {
+        if (!shouldListen) {
             tiltState.value = Offset.Zero
             return@DisposableEffect onDispose {}
         }
@@ -68,6 +165,7 @@ fun rememberTiltParallax(enabled: Boolean): State<Offset> {
         val remappedMatrix = FloatArray(9)
         val orientation = FloatArray(3)
         var hasBaseline = false
+        var lastTimestampNs = 0L
         var baseX = 0f
         var baseY = 0f
         var filteredX = 0f
@@ -78,64 +176,65 @@ fun rememberTiltParallax(enabled: Boolean): State<Offset> {
                 if (event == null || event.values == null) return
                 runCatching {
                     val rotation = currentDisplayRotation(context)
-                    val rawX: Float
-                    val rawY: Float
+                    val dtSec = if (lastTimestampNs > 0L && event.timestamp > lastTimestampNs) {
+                        ((event.timestamp - lastTimestampNs) * 1e-9f).coerceIn(0.001f, 0.25f)
+                    } else {
+                        0.02f
+                    }
+                    lastTimestampNs = event.timestamp
+                    val baselineAlpha = 1f - exp(-dtSec / TILT_BASELINE_TAU_SEC)
+
+                    val measuredX: Float
+                    val measuredY: Float
+                    val maxRange: Float
 
                     if (event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR) {
                         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                         remapForDisplayRotation(rotationMatrix, remappedMatrix, rotation)
                         SensorManager.getOrientation(remappedMatrix, orientation)
                         // orientation[1] = pitch (rad), orientation[2] = roll (rad)
-                        val roll = orientation[2]
-                        val pitch = orientation[1]
-                        if (!hasBaseline) {
-                            baseX = roll
-                            baseY = pitch
-                            hasBaseline = true
-                        } else {
-                            // Slow drift recentering so holding the phone at any natural angle stays balanced
-                            baseX += TILT_BASELINE_DRIFT_ALPHA * (roll - baseX)
-                            baseY += TILT_BASELINE_DRIFT_ALPHA * (pitch - baseY)
-                        }
-                        rawX = ((roll - baseX) / ROTATION_MAX_RAD).coerceIn(-1f, 1f)
-                        rawY = ((pitch - baseY) / ROTATION_MAX_RAD).coerceIn(-1f, 1f)
+                        measuredX = orientation[2]
+                        measuredY = orientation[1]
+                        maxRange = ROTATION_MAX_RAD
                     } else {
                         val ax = event.values.getOrElse(0) { 0f } / ACCEL_GRAVITY
                         val ay = event.values.getOrElse(1) { 0f } / ACCEL_GRAVITY
-                        val mappedX: Float
-                        val mappedY: Float
                         when (rotation) {
                             Surface.ROTATION_90 -> {
-                                mappedX = ay
-                                mappedY = -ax
+                                measuredX = ay
+                                measuredY = -ax
                             }
                             Surface.ROTATION_180 -> {
-                                mappedX = -ax
-                                mappedY = -ay
+                                measuredX = -ax
+                                measuredY = -ay
                             }
                             Surface.ROTATION_270 -> {
-                                mappedX = -ay
-                                mappedY = ax
+                                measuredX = -ay
+                                measuredY = ax
                             }
                             else -> {
-                                mappedX = -ax
-                                mappedY = ay
+                                measuredX = -ax
+                                measuredY = ay
                             }
                         }
-                        if (!hasBaseline) {
-                            baseX = mappedX
-                            baseY = mappedY
-                            hasBaseline = true
-                        } else {
-                            baseX += TILT_BASELINE_DRIFT_ALPHA * (mappedX - baseX)
-                            baseY += TILT_BASELINE_DRIFT_ALPHA * (mappedY - baseY)
-                        }
-                        rawX = ((mappedX - baseX) / ACCEL_MAX_TILT).coerceIn(-1f, 1f)
-                        rawY = ((mappedY - baseY) / ACCEL_MAX_TILT).coerceIn(-1f, 1f)
+                        maxRange = ACCEL_MAX_TILT
                     }
 
-                    filteredX += TILT_LOW_PASS_ALPHA * (rawX - filteredX)
-                    filteredY += TILT_LOW_PASS_ALPHA * (rawY - filteredY)
+                    if (!hasBaseline) {
+                        baseX = measuredX
+                        baseY = measuredY
+                        hasBaseline = true
+                    } else {
+                        // High-pass re-centering baseline (tau ~= 3 s)
+                        baseX += baselineAlpha * (measuredX - baseX)
+                        baseY += baselineAlpha * (measuredY - baseY)
+                    }
+
+                    val targetX = ((measuredX - baseX) / maxRange).coerceIn(-1f, 1f)
+                    val targetY = ((measuredY - baseY) / maxRange).coerceIn(-1f, 1f)
+
+                    filteredX += TILT_LOW_PASS_ALPHA * (targetX - filteredX)
+                    filteredY += TILT_LOW_PASS_ALPHA * (targetY - filteredY)
                     tiltState.value = Offset(filteredX, filteredY)
                 }
             }

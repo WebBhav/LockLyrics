@@ -25,6 +25,7 @@ import com.example.LockLyricsApp
 import com.example.MainActivity
 import com.example.data.settings.AppSettings
 import com.example.data.settings.LyricsStyle
+import com.example.data.settings.ThemeMode
 import com.example.domain.sync.LyricLineNavigator
 import com.example.service.LyricsNotificationHelper
 import com.example.ui.lyrics.KineticLyricsScreen
@@ -73,6 +74,7 @@ class LockScreenLyricsActivity : ComponentActivity() {
             }
 
             val edgeGlowActive = settings.isEdgeGlowActive(isBatterySaverOn)
+            val depthDustActive = settings.isDepthDustActive(isBatterySaverOn)
             val controlActions = remember(syncState, container) {
                 LyricsControlActions(
                     onPlayPause = {
@@ -139,7 +141,7 @@ class LockScreenLyricsActivity : ComponentActivity() {
                 )
             }
 
-            LockLyricsTheme(themeMode = settings.themeMode) {
+            LockLyricsTheme(themeMode = ThemeMode.DARK) {
                 when (settings.lyricsStyle) {
                     LyricsStyle.WORD_BY_WORD -> {
                         KineticLyricsScreen(
@@ -149,7 +151,7 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             edgeGlowEnabled = edgeGlowActive,
                             cornerRadiusDp = settings.cornerRadiusDp,
                             wordsOnScreen = settings.wordsOnScreen,
-                            speedLinesEnabled = settings.speedLinesEnabled,
+                            depthDustEnabled = depthDustActive,
                             tiltParallaxEnabled = settings.tiltParallaxEnabled,
                         )
                     }

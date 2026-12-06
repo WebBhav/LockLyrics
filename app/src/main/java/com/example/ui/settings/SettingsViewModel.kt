@@ -16,6 +16,7 @@ import com.example.data.settings.ThemeMode
 import com.example.domain.lyrics.PunctuationMode
 import com.example.domain.sync.SyncEngine
 import com.example.service.LyricsForegroundService
+import com.example.ui.lyrics.hasTiltParallaxSensor
 import com.example.util.PermissionHelper
 import com.example.util.PermissionSnapshot
 import kotlinx.coroutines.Job
@@ -42,6 +43,7 @@ data class SettingsUiState(
     val isTestingProviders: Boolean = false,
     val providerTestResults: List<ProviderTestOutcome> = emptyList(),
     val providerTestTrackLabel: String = "",
+    val hasTiltSensor: Boolean = true,
 ) {
     val isEdgeGlowActive: Boolean
         get() = settings.isEdgeGlowActive(isBatterySaverOn)
@@ -79,6 +81,7 @@ class SettingsViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _showAllApps = MutableStateFlow(false)
     private val _isBatterySaverOn = MutableStateFlow(false)
+    private val _hasTiltSensor = MutableStateFlow(true)
     private val _isTestingProviders = MutableStateFlow(false)
     private val _providerTestResults = MutableStateFlow<List<ProviderTestOutcome>>(emptyList())
     private val _providerTestTrackLabel = MutableStateFlow("")
@@ -97,8 +100,9 @@ class SettingsViewModel(
         _permissions,
         _isBatterySaverOn,
         lyricsRepository.cachedCount,
-    ) { permissions, batterySaver, cachedCount ->
-        SystemBundle(permissions, batterySaver, cachedCount)
+        _hasTiltSensor,
+    ) { permissions, batterySaver, cachedCount, hasTilt ->
+        SystemBundle(permissions, batterySaver, cachedCount, hasTilt)
     }
 
     private val providerTestInputs = combine(
@@ -120,6 +124,7 @@ class SettingsViewModel(
         val permissions: PermissionSnapshot,
         val isBatterySaverOn: Boolean,
         val cachedCount: Int,
+        val hasTiltSensor: Boolean,
     )
 
     private data class ProviderTestBundle(
@@ -155,6 +160,7 @@ class SettingsViewModel(
             isTestingProviders = providerTest.isTesting,
             providerTestResults = providerTest.results,
             providerTestTrackLabel = providerTest.trackLabel,
+            hasTiltSensor = sys.hasTiltSensor,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -168,6 +174,7 @@ class SettingsViewModel(
         _permissions.value = PermissionHelper.checkAll(context)
         val powerManager = context.getSystemService(PowerManager::class.java)
         _isBatterySaverOn.value = powerManager?.isPowerSaveMode == true
+        _hasTiltSensor.value = hasTiltParallaxSensor(context)
 
         viewModelScope.launch {
             _isLoadingApps.value = _installedApps.value.isEmpty()
@@ -268,9 +275,9 @@ class SettingsViewModel(
         }
     }
 
-    fun setSpeedLinesEnabled(enabled: Boolean) {
+    fun setDepthDustEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            settingsRepository.setSpeedLinesEnabled(enabled)
+            settingsRepository.setDepthDustEnabled(enabled)
         }
     }
 

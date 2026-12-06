@@ -42,8 +42,9 @@
     <string name="lyrics_style_full_lines">Full lines</string>
     <string name="settings_words_on_screen">Words on screen</string>
     <string name="settings_words_on_screen_desc">Number of words flowing in 3D space at once (automatically reduced if vertical space is tight).</string>
-    <string name="settings_speed_lines_title">Speed lines</string>
-    <string name="settings_speed_lines_desc">Subtle radial lines bursting outward from the vanishing point on each word change.</string>
+    <string name="settings_depth_dust_title">Depth dust</string>
+    <string name="settings_depth_dust_desc">Tiny particles streaming softly from the vanishing point on each word change. Turns off automatically in Battery Saver.</string>
+    <string name="settings_depth_dust_battery_saver_note">Battery Saver is active — Depth dust is automatically turned off.</string>
     <string name="settings_tilt_parallax_title">Tilt parallax</string>
     <string name="settings_tilt_parallax_desc">Gently shift 3D lyric layers as you tilt your phone.</string>
     <string name="settings_punctuation_mode">Punctuation</string>
@@ -132,7 +133,12 @@
     <string name="cd_seek_forward_10s">Seek forward 10 seconds</string>
     <string name="control_prev_line">Prev line</string>
     <string name="control_next_line">Next line</string>
-    <string name="control_song_offset_label">Song timing</string>
+    <string name="control_seek_minus_10s">-10s</string>
+    <string name="control_seek_plus_10s">+10s</string>
+    <string name="control_song_offset_label">Lyric timing</string>
+    <string name="control_offset_minus_label">-50 ms</string>
+    <string name="control_offset_plus_label">+50 ms</string>
+    <string name="action_close">Close</string>
     <string name="control_seek_unsupported_note">This player does not support seeking</string>
 
     <string name="section_lyrics_diagnostics">Lyrics Lookup &amp; Cache</string>

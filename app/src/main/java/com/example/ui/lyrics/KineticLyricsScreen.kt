@@ -7,10 +7,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,10 +42,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -88,6 +92,10 @@ import com.example.domain.sync.TimedWord
 import com.example.domain.sync.WordTimingDistributor
 import com.example.ui.theme.OutfitFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.SpotifyDarkElevated
+import com.example.ui.theme.SpotifyDarkSurface
+import com.example.ui.theme.SpotifyDarkTextPrimary
+import com.example.ui.theme.SpotifyDarkTextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -100,11 +108,14 @@ import kotlinx.coroutines.launch
 
 private const val OVERLAY_AUTO_HIDE_MS = 4_000L
 private const val DEPTH_ADVANCE_DURATION_MS = 300
-private const val EXIT_PAST_VIEWER_DURATION_MS = 220
+private const val ARRIVAL_DEPTH_DURATION_MS = 230
+private const val ARRIVAL_SPRING_DAMPING_RATIO = 0.39f
+private const val ARRIVAL_SPRING_STIFFNESS = 1550f
+private const val EXIT_PAST_VIEWER_DURATION_MS = 240
 private const val GAP_FADE_OUT_DURATION_MS = 260
-private const val EXIT_SCALE_GAIN = 0.70f // 1.0 -> 1.7
-private const val EXIT_TRANSLATE_Y_SCREEN_FRACTION = 0.10f
-private const val EXIT_MAX_BLUR_DP = 12f
+private const val EXIT_SCALE_GAIN = 1.20f // 1.0 -> 2.2
+private const val EXIT_TRANSLATE_Y_SCREEN_FRACTION = 0.12f
+private const val EXIT_MAX_BLUR_DP = 14f
 private const val EXIT_LEGACY_SCALE_Y_STRETCH = 0.45f
 
 const val UPCOMING_MAX_GAP_MS = 4_000L
@@ -443,8 +454,9 @@ private class WordFlow3DReconciler {
  * - Portrait: clock at top center; vanishing point at `(laneCenterX, clockBottomY + 12 dp)`
  * - Landscape: equal left/right halves — clock centered in the left half, 3D lyrics in the right half
  * - Multiple bold white glowing words flying forward from the vanishing point along continuous depth `d`
- *   with deterministic horizontal lane stagger, subtle 3D rotationX tilt, smooth 220 ms past-viewer exit,
- *   optional radial speed lines, and optional low-pass filtered tilt parallax.
+ *   with deterministic horizontal lane stagger, 3D rotationX tilt, API 31+ depth-of-field blur,
+ *   arrival spring punch, smooth 240 ms past-viewer exit, subtle 400 ms depth dust bursts, and
+ *   high-pass tilt parallax.
  */
 @Composable
 fun KineticLyricsScreen(
@@ -454,14 +466,15 @@ fun KineticLyricsScreen(
     edgeGlowEnabled: Boolean,
     cornerRadiusDp: Float = AppSettings.DEFAULT_CORNER_RADIUS_DP,
     wordsOnScreen: Int = AppSettings.DEFAULT_WORDS_ON_SCREEN,
-    speedLinesEnabled: Boolean = false,
-    tiltParallaxEnabled: Boolean = false,
+    depthDustEnabled: Boolean = true,
+    tiltParallaxEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     applySafeDrawingInsets: Boolean = true,
 ) {
     val nowPlaying = syncState.nowPlaying
     val paletteColors = rememberAlbumPaletteColors(nowPlaying.albumArt)
     val tiltOffsetState = rememberTiltParallax(enabled = tiltParallaxEnabled)
+    val latestDepthDustEnabled by rememberUpdatedState(depthDustEnabled)
 
     // Tap-to-reveal overlay state (auto-hides after 4 s of inactivity)
     var controlsVisible by remember { mutableStateOf(false) }
@@ -473,8 +486,11 @@ fun KineticLyricsScreen(
         controlsVisible = false
     }
 
-    // Sub-frame live position interpolation on SyncEngine's clock while playing; freezes on pause
+    // Shared animation clock: sub-frame live position interpolation + 400 ms depth-dust burst progress
     var liveEffectivePositionMs by remember { mutableLongStateOf(0L) }
+    var dustBurstStartElapsedMs by remember { mutableLongStateOf(0L) }
+    var dustBurstProgress by remember { mutableFloatStateOf(1f) }
+    var lastDustWordKey by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(
         nowPlaying.isPlaying,
@@ -486,16 +502,35 @@ fun KineticLyricsScreen(
     ) {
         if (!nowPlaying.hasTrack) {
             liveEffectivePositionMs = 0L
+            dustBurstStartElapsedMs = 0L
+            dustBurstProgress = 1f
             return@LaunchedEffect
         }
         val initialPos = SyncEngine.estimatePositionMs(nowPlaying, SystemClock.elapsedRealtime())
         liveEffectivePositionMs = (initialPos + syncState.offsetMs).coerceAtLeast(0L)
 
-        if (nowPlaying.isPlaying) {
-            while (isActive) {
-                withFrameMillis {
-                    val est = SyncEngine.estimatePositionMs(nowPlaying, SystemClock.elapsedRealtime())
-                    liveEffectivePositionMs = (est + syncState.offsetMs).coerceAtLeast(0L)
+        if (!nowPlaying.isPlaying) {
+            // Nothing lingers while paused
+            dustBurstProgress = 1f
+            return@LaunchedEffect
+        }
+
+        while (isActive) {
+            withFrameMillis {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val est = SyncEngine.estimatePositionMs(nowPlaying, nowElapsed)
+                liveEffectivePositionMs = (est + syncState.offsetMs).coerceAtLeast(0L)
+
+                val burstStart = dustBurstStartElapsedMs
+                dustBurstProgress = if (latestDepthDustEnabled && burstStart > 0L) {
+                    val elapsed = nowElapsed - burstStart
+                    if (elapsed in 0L until DEPTH_DUST_DURATION_MS) {
+                        (elapsed.toFloat() / DEPTH_DUST_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
+                } else {
+                    1f
                 }
             }
         }
@@ -631,22 +666,47 @@ fun KineticLyricsScreen(
         }
         val currentGlobalIndex = visibleGlobalWords.firstOrNull()?.globalIndex ?: -1
 
+        LaunchedEffect(
+            trackGeneration,
+            currentGlobalIndex,
+            depthDustEnabled,
+            nowPlaying.isPlaying,
+            showPlainFallback,
+            showRetryPrompt,
+        ) {
+            if (!depthDustEnabled || !nowPlaying.isPlaying || showPlainFallback || showRetryPrompt) {
+                dustBurstStartElapsedMs = 0L
+                dustBurstProgress = 1f
+                if (currentGlobalIndex < 0) lastDustWordKey = -1
+                return@LaunchedEffect
+            }
+            if (currentGlobalIndex >= 0 && currentGlobalIndex != lastDustWordKey) {
+                lastDustWordKey = currentGlobalIndex
+                dustBurstStartElapsedMs = SystemClock.elapsedRealtime()
+                dustBurstProgress = 0.001f
+            } else if (currentGlobalIndex < 0) {
+                lastDustWordKey = -1
+                dustBurstStartElapsedMs = 0L
+                dustBurstProgress = 1f
+            }
+        }
+
         // Layer 1: Blurred album art + Palette animated gradient + vignette
         KineticPaletteBackdrop(
             albumArt = nowPlaying.albumArt,
             paletteColors = paletteColors,
         )
 
-        // Optional Layer 1.5: Preallocated radial speed lines (draws nothing when disabled)
-        if (speedLinesEnabled && !showPlainFallback && !showRetryPrompt) {
-            SpeedLinesOverlay(
-                enabled = true,
-                isPlaying = nowPlaying.isPlaying,
-                wordTriggerKey = currentGlobalIndex,
-                vanishingPointX = layout.vanishingPointX,
-                vanishingPointY = layout.vanishingPointY,
-            )
-        }
+        // Layer 1.5 (behind words): Preallocated 14-particle depth dust bursts on word advances
+        DepthDustOverlay(
+            enabled = depthDustEnabled && !showPlainFallback && !showRetryPrompt,
+            isPlaying = nowPlaying.isPlaying,
+            burstProgress = dustBurstProgress,
+            burstSeed = currentGlobalIndex,
+            vanishingPointX = layout.vanishingPointX,
+            vanishingPointY = layout.vanishingPointY,
+            paletteTint = paletteColors.tintWhite,
+        )
 
         // Layer 2: Clock positioned by portrait (top center) or landscape (left half center)
         Layout(
@@ -795,6 +855,9 @@ private fun KineticRetryLyricsPrompt(
         else -> ""
     }
 
+    val retryInteractionSource = remember { MutableInteractionSource() }
+    val retryPressed by retryInteractionSource.collectIsPressedAsState()
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -804,16 +867,18 @@ private fun KineticRetryLyricsPrompt(
                 text = message,
                 fontFamily = PlusJakartaFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 16.sp,
-                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 14.sp,
+                color = SpotifyDarkTextSecondary,
                 textAlign = TextAlign.Center,
             )
         }
         Surface(
             onClick = onRetryLyrics,
+            interactionSource = retryInteractionSource,
             shape = CircleShape,
-            color = Color.White.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+            color = if (retryPressed) SpotifyDarkElevated else SpotifyDarkSurface.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, SpotifyDarkTextPrimary.copy(alpha = 0.72f)),
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .height(48.dp)
                 .testTag("kinetic_retry_lyrics_button"),
@@ -826,7 +891,7 @@ private fun KineticRetryLyricsPrompt(
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = SpotifyDarkTextPrimary,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -835,7 +900,7 @@ private fun KineticRetryLyricsPrompt(
                     fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
-                    color = Color.White,
+                    color = SpotifyDarkTextPrimary,
                 )
             }
         }
@@ -963,9 +1028,10 @@ private fun WordFlow3DStage(
 
 /**
  * Renders ONE word once at its fitted big ExtraBold white glowing size, and projects its continuous
- * depth `d`, horizontal lane stagger, perspective scale, rotationX tilt, alpha, tilt parallax, and
- * past-viewer exit purely through `graphicsLayer` (plus API 31+ vertical blur smear on exit) with
- * zero text re-layout during animation.
+ * depth `d`, horizontal lane stagger, perspective scale, arrival spring punch (`d=1 -> d=0`),
+ * rotationX tilt (`-10 deg * min(d, 1)`), alpha, API 31+ depth-of-field blur, `+40%` nearest-word
+ * glow boost, tilt parallax, and 240 ms past-viewer exit purely through `graphicsLayer` with zero
+ * text re-layout during animation.
  */
 @Composable
 private fun WordFlow3DElement(
@@ -996,6 +1062,17 @@ private fun WordFlow3DElement(
                 color = Color.White.copy(alpha = 0.55f),
                 offset = Offset.Zero,
                 blurRadius = 24f,
+            ),
+        )
+    }
+
+    // ~40% stronger glow halo reserved for the nearest word (d = 0)
+    val nearBoostGlowStyle = remember {
+        baseGlowStyle.copy(
+            shadow = Shadow(
+                color = Color.White.copy(alpha = 0.78f),
+                offset = Offset.Zero,
+                blurRadius = 34f,
             ),
         )
     }
@@ -1045,6 +1122,14 @@ private fun WordFlow3DElement(
         )
     }
 
+    val nearBoostWordStyle = remember(fittedBigSp) {
+        nearBoostGlowStyle.copy(
+            fontSize = fittedBigSp.sp,
+            lineHeight = (fittedBigSp * LYRIC_3D_LINE_HEIGHT_MULTIPLIER).sp,
+            textAlign = TextAlign.Center,
+        )
+    }
+
     val initialDepth = when (val role = item.role) {
         is FlowWordRole.Active -> {
             if (item.transitionMode == WordTransitionMode.SNAP) {
@@ -1058,6 +1143,9 @@ private fun WordFlow3DElement(
     }
 
     val depthAnim = remember { Animatable(initialDepth) }
+    val arrivalScaleAnim = remember { Animatable(1f) }
+    var useArrivalSpring by remember { mutableStateOf(false) }
+    var arrivalPunchInitialized by remember { mutableStateOf(false) }
     val enterFadeAnim = remember {
         Animatable(if (item.transitionMode == WordTransitionMode.SNAP) 1f else 0f)
     }
@@ -1072,53 +1160,119 @@ private fun WordFlow3DElement(
             is FlowWordRole.Active -> {
                 val targetDepth = role.depth.toFloat()
                 if (item.transitionMode == WordTransitionMode.SNAP) {
+                    useArrivalSpring = false
+                    arrivalPunchInitialized = false
+                    arrivalScaleAnim.snapTo(1f)
                     depthAnim.snapTo(targetDepth)
                     enterFadeAnim.snapTo(1f)
                     exitProgressAnim.snapTo(0f)
                     gapFadeAnim.snapTo(1f)
                     return@LaunchedEffect
                 }
+                if (role.depth != 0) {
+                    useArrivalSpring = false
+                    arrivalPunchInitialized = false
+                    arrivalScaleAnim.snapTo(1f)
+                }
                 // Pause freezes in-flight motion; resume continues smoothly from current depth
                 if (!isPlaying) return@LaunchedEffect
 
                 val depthDelta = abs(depthAnim.value - targetDepth)
                 val fadeDelta = abs(1f - enterFadeAnim.value)
-                val stepFraction = maxOf(depthDelta.coerceIn(0f, 1f), fadeDelta.coerceIn(0f, 1f))
-                val durationMs = (DEPTH_ADVANCE_DURATION_MS * stepFraction)
-                    .roundToInt()
-                    .coerceIn(16, DEPTH_ADVANCE_DURATION_MS)
 
-                coroutineScope {
-                    if (depthDelta > 0.001f) {
-                        launch {
-                            depthAnim.animateTo(
-                                targetValue = targetDepth,
-                                animationSpec = tween(
-                                    durationMillis = durationMs,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                            )
-                        }
-                    } else {
-                        depthAnim.snapTo(targetDepth)
+                val shouldRunArrivalPunch = role.depth == 0 && (
+                    (!arrivalPunchInitialized && depthAnim.value > 0.20f) ||
+                        (arrivalPunchInitialized && useArrivalSpring && abs(arrivalScaleAnim.value - 1f) > 0.002f)
+                    )
+
+                if (shouldRunArrivalPunch) {
+                    if (!arrivalPunchInitialized) {
+                        arrivalPunchInitialized = true
+                        useArrivalSpring = true
+                        arrivalScaleAnim.snapTo(depthScale(depthAnim.value))
                     }
-                    if (fadeDelta > 0.001f) {
+                    val arrivalDepthDuration = (ARRIVAL_DEPTH_DURATION_MS * depthDelta.coerceIn(0f, 1f))
+                        .roundToInt()
+                        .coerceIn(16, ARRIVAL_DEPTH_DURATION_MS)
+                    coroutineScope {
+                        if (depthDelta > 0.001f) {
+                            launch {
+                                depthAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = arrivalDepthDuration,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                            }
+                        } else {
+                            depthAnim.snapTo(0f)
+                        }
                         launch {
-                            enterFadeAnim.animateTo(
+                            arrivalScaleAnim.animateTo(
                                 targetValue = 1f,
-                                animationSpec = tween(
-                                    durationMillis = durationMs,
-                                    easing = FastOutSlowInEasing,
+                                animationSpec = spring(
+                                    dampingRatio = ARRIVAL_SPRING_DAMPING_RATIO,
+                                    stiffness = ARRIVAL_SPRING_STIFFNESS,
                                 ),
                             )
+                            useArrivalSpring = false
                         }
-                    } else {
-                        enterFadeAnim.snapTo(1f)
+                        if (fadeDelta > 0.001f) {
+                            launch {
+                                enterFadeAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(
+                                        durationMillis = arrivalDepthDuration,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                            }
+                        } else {
+                            enterFadeAnim.snapTo(1f)
+                        }
+                    }
+                } else {
+                    val stepFraction = maxOf(depthDelta.coerceIn(0f, 1f), fadeDelta.coerceIn(0f, 1f))
+                    val durationMs = (DEPTH_ADVANCE_DURATION_MS * stepFraction)
+                        .roundToInt()
+                        .coerceIn(16, DEPTH_ADVANCE_DURATION_MS)
+
+                    coroutineScope {
+                        if (depthDelta > 0.001f) {
+                            launch {
+                                depthAnim.animateTo(
+                                    targetValue = targetDepth,
+                                    animationSpec = tween(
+                                        durationMillis = durationMs,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                            }
+                        } else {
+                            depthAnim.snapTo(targetDepth)
+                        }
+                        if (fadeDelta > 0.001f) {
+                            launch {
+                                enterFadeAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(
+                                        durationMillis = durationMs,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                            }
+                        } else {
+                            enterFadeAnim.snapTo(1f)
+                        }
                     }
                 }
             }
 
             FlowWordRole.ExitingPastViewer -> {
+                useArrivalSpring = false
+                arrivalPunchInitialized = false
+                arrivalScaleAnim.snapTo(1f)
                 if (!isPlaying) return@LaunchedEffect
                 val remaining = (1f - exitProgressAnim.value).coerceIn(0f, 1f)
                 val durationMs = (EXIT_PAST_VIEWER_DURATION_MS * remaining)
@@ -1135,6 +1289,9 @@ private fun WordFlow3DElement(
             }
 
             FlowWordRole.FadingOutGap -> {
+                useArrivalSpring = false
+                arrivalPunchInitialized = false
+                arrivalScaleAnim.snapTo(1f)
                 if (!isPlaying) return@LaunchedEffect
                 val remaining = gapFadeAnim.value.coerceIn(0f, 1f)
                 val durationMs = (GAP_FADE_OUT_DURATION_MS * remaining)
@@ -1160,20 +1317,29 @@ private fun WordFlow3DElement(
         FlowWordRole.FadingOutGap -> "kinetic_fading_word"
     }
 
-    // On API 31+, apply vertical smear Modifier.blur up to 12 dp ONLY during the 220 ms exit
-    val exitBlurModifier = if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        item.role == FlowWordRole.ExitingPastViewer
-    ) {
-        val blurRadiusDp = (EXIT_MAX_BLUR_DP * exitProgressAnim.value).coerceIn(0f, EXIT_MAX_BLUR_DP)
-        if (blurRadiusDp > 0.05f) {
-            Modifier.blur(
-                radiusX = 0.dp,
-                radiusY = blurRadiusDp.dp,
-                edgeTreatment = BlurredEdgeTreatment.Unbounded,
-            )
+    // API 31+ ONLY: depth-of-field blur (0..3 dp by depth) OR vertical smear blur up to 14 dp on exit
+    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (item.role == FlowWordRole.ExitingPastViewer) {
+            val exitBlurDp = (EXIT_MAX_BLUR_DP * exitProgressAnim.value).coerceIn(0f, EXIT_MAX_BLUR_DP)
+            if (exitBlurDp > 0.05f) {
+                Modifier.blur(
+                    radiusX = 0.dp,
+                    radiusY = exitBlurDp.dp,
+                    edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                )
+            } else {
+                Modifier
+            }
         } else {
-            Modifier
+            val dofBlurDp = depthBlurDp(depthAnim.value)
+            if (dofBlurDp > 0.05f) {
+                Modifier.blur(
+                    radius = dofBlurDp.dp,
+                    edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                )
+            } else {
+                Modifier
+            }
         }
     } else {
         Modifier
@@ -1187,7 +1353,15 @@ private fun WordFlow3DElement(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Visible,
-                modifier = exitBlurModifier,
+                modifier = blurModifier,
+            )
+            Text(
+                text = item.text,
+                style = nearBoostWordStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+                modifier = blurModifier,
             )
         },
         modifier = modifier
@@ -1200,11 +1374,12 @@ private fun WordFlow3DElement(
             minHeight = 0,
             maxHeight = Constraints.Infinity,
         )
-        val wordPlaceable = measurables[0].measure(unbounded)
+        val basePlaceable = measurables[0].measure(unbounded)
+        val boostPlaceable = measurables[1].measure(unbounded)
 
-        val widthPx = wordPlaceable.width
-        val heightPx = wordPlaceable.height
-        val baselinePx = wordPlaceable[FirstBaseline].let {
+        val widthPx = basePlaceable.width
+        val heightPx = basePlaceable.height
+        val baselinePx = basePlaceable[FirstBaseline].let {
             if (it != AlignmentLine.Unspecified) it.toFloat() else heightPx * 0.78f
         }
         val pivotY = if (heightPx > 0) {
@@ -1218,7 +1393,7 @@ private fun WordFlow3DElement(
         val placeY = (layout.restBaselineY - baselinePx).roundToInt()
 
         layout(boxConstraints.maxWidth, boxConstraints.maxHeight) {
-            val layerBlock: GraphicsLayerScope.() -> Unit = {
+            fun GraphicsLayerScope.applyWord3DTransform(isBoostLayer: Boolean) {
                 val d = depthAnim.value
                 val enterFade = enterFadeAnim.value
                 val exitP = exitProgressAnim.value
@@ -1243,6 +1418,14 @@ private fun WordFlow3DElement(
                 val baseTx = (proj.centerX - layout.laneCenterX) + parallaxX
                 val baseTy = (proj.baselineY - layout.restBaselineY) + parallaxY
 
+                val nearBoostWeight = (1f - d).coerceIn(0f, 1f)
+                val baseScale = if (useArrivalSpring && exitP <= 0.0001f) {
+                    arrivalScaleAnim.value
+                } else {
+                    proj.scale
+                }
+
+                val totalAlpha: Float
                 if (exitP > 0.0001f) {
                     val exitScale = 1f + EXIT_SCALE_GAIN * exitP
                     val legacyStretchY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1250,24 +1433,36 @@ private fun WordFlow3DElement(
                     } else {
                         1f + EXIT_LEGACY_SCALE_Y_STRETCH * exitP
                     }
-                    scaleX = proj.scale * exitScale
-                    scaleY = proj.scale * exitScale * legacyStretchY
+                    scaleX = baseScale * exitScale
+                    scaleY = baseScale * exitScale * legacyStretchY
                     translationX = baseTx
                     translationY = baseTy + (layout.windowHeightPx * EXIT_TRANSLATE_Y_SCREEN_FRACTION * exitP)
-                    alpha = (proj.alpha * enterFade * gapFade * (1f - exitP)).coerceIn(0f, 1f)
+                    totalAlpha = (proj.alpha * enterFade * gapFade * (1f - exitP)).coerceIn(0f, 1f)
                 } else {
-                    scaleX = proj.scale
-                    scaleY = proj.scale
+                    scaleX = baseScale
+                    scaleY = baseScale
                     translationX = baseTx
                     translationY = baseTy
-                    alpha = (proj.alpha * enterFade * gapFade).coerceIn(0f, 1f)
+                    totalAlpha = (proj.alpha * enterFade * gapFade).coerceIn(0f, 1f)
+                }
+
+                alpha = if (isBoostLayer) {
+                    (totalAlpha * nearBoostWeight).coerceIn(0f, 1f)
+                } else {
+                    totalAlpha
                 }
 
                 rotationX = proj.rotationXDeg
                 cameraDistance = CAMERA_DISTANCE_DENSITY_MULTIPLIER * densityValue
                 transformOrigin = TransformOrigin(pivotFractionX = 0.5f, pivotFractionY = pivotY)
             }
-            wordPlaceable.placeWithLayer(placeX, placeY, layerBlock = layerBlock)
+
+            basePlaceable.placeWithLayer(placeX, placeY) {
+                applyWord3DTransform(isBoostLayer = false)
+            }
+            boostPlaceable.placeWithLayer(placeX, placeY) {
+                applyWord3DTransform(isBoostLayer = true)
+            }
         }
     }
 }

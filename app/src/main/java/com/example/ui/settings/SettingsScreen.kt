@@ -321,68 +321,80 @@ fun SettingsScreen(
 
                             HorizontalDivider(color = extendedColors.divider)
 
-                            // Speed lines: On / Off (default Off)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                            // Depth dust: On / Off (default On; auto-off in Battery Saver)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_speed_lines_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_speed_lines_desc),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_depth_dust_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_depth_dust_desc),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.settings.depthDustEnabled,
+                                        onCheckedChange = { viewModel.setDepthDustEnabled(it) },
+                                        colors = spotifySwitchColors(),
+                                        modifier = Modifier.testTag("settings_depth_dust_switch"),
                                     )
                                 }
-                                Switch(
-                                    checked = state.settings.speedLinesEnabled,
-                                    onCheckedChange = { viewModel.setSpeedLinesEnabled(it) },
-                                    colors = spotifySwitchColors(),
-                                    modifier = Modifier.testTag("settings_speed_lines_switch"),
-                                )
+                                if (state.settings.depthDustEnabled && state.isBatterySaverOn) {
+                                    Text(
+                                        text = stringResource(R.string.settings_depth_dust_battery_saver_note),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extendedColors.statusPending,
+                                        modifier = Modifier.testTag("depth_dust_battery_saver_note"),
+                                    )
+                                }
                             }
 
-                            HorizontalDivider(color = extendedColors.divider)
+                            if (state.hasTiltSensor) {
+                                HorizontalDivider(color = extendedColors.divider)
 
-                            // Tilt parallax: On / Off (default Off)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                // Tilt parallax: On / Off (default On; hidden if no sensor exists)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_tilt_parallax_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_tilt_parallax_desc),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_tilt_parallax_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_tilt_parallax_desc),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.settings.tiltParallaxEnabled,
+                                        onCheckedChange = { viewModel.setTiltParallaxEnabled(it) },
+                                        colors = spotifySwitchColors(),
+                                        modifier = Modifier.testTag("settings_tilt_parallax_switch"),
                                     )
                                 }
-                                Switch(
-                                    checked = state.settings.tiltParallaxEnabled,
-                                    onCheckedChange = { viewModel.setTiltParallaxEnabled(it) },
-                                    colors = spotifySwitchColors(),
-                                    modifier = Modifier.testTag("settings_tilt_parallax_switch"),
-                                )
                             }
 
                             HorizontalDivider(color = extendedColors.divider)

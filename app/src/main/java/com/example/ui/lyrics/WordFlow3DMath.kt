@@ -2,24 +2,27 @@ package com.example.ui.lyrics
 
 import kotlin.math.floor
 
-const val PERSPECTIVE_K = 0.22f
-const val DEFAULT_BIG_FONT_PORTRAIT_SP = 64f
-const val DEFAULT_BIG_FONT_LANDSCAPE_SP = 56f
+const val PERSPECTIVE_K = 0.42f
+const val DEFAULT_BIG_FONT_PORTRAIT_SP = 84f
+const val DEFAULT_BIG_FONT_LANDSCAPE_SP = 76f
 const val MIN_BIG_FONT_3D_SP = 40f
-const val MAX_BIG_FONT_3D_SP = 88f
+const val MAX_BIG_FONT_3D_SP = 104f
 const val EMERGENCY_MIN_FONT_3D_SP = 20f
 const val MIN_WORDS_ON_SCREEN_3D = 2
 const val MAX_WORDS_ON_SCREEN_3D = 5
 const val NEIGHBOUR_GAP_MIN_RATIO = 0.85f
 const val VP_CLOCK_CLEARANCE_DP = 12f
+const val LANDSCAPE_VP_TOP_FRACTION = 0.08f
+const val LANDSCAPE_REST_Y_FRACTION = 0.52f
 const val WORD_AREA_INSET_FRACTION = 0.05f
 const val WORD_FIT_WIDTH_FRACTION = 0.90f
-const val WORD_ROTATION_X_DEGREES = -6f
+const val WORD_ROTATION_X_DEGREES = -10f
 const val CAMERA_DISTANCE_DENSITY_MULTIPLIER = 12f
-const val TILT_PARALLAX_MAX_DP = 12f
+const val TILT_PARALLAX_MAX_DP = 14f
 const val LYRIC_3D_LINE_HEIGHT_MULTIPLIER = 1.0f
 
-val DEPTH_ALPHAS: FloatArray = floatArrayOf(1.0f, 0.92f, 0.78f, 0.62f, 0.48f)
+val DEPTH_ALPHAS: FloatArray = floatArrayOf(1.00f, 0.90f, 0.72f, 0.55f, 0.40f)
+val DEPTH_BLUR_DP: FloatArray = floatArrayOf(0.0f, 0.8f, 1.6f, 2.4f, 3.0f)
 val LANE_STAGGER_PATTERN: FloatArray = floatArrayOf(-0.16f, 0.14f, -0.08f, 0.18f)
 
 /**
@@ -33,6 +36,7 @@ data class Word3DProjection(
     val baselineY: Float,
     val rotationXDeg: Float,
     val alpha: Float,
+    val blurDp: Float,
     val leftBoundX: Float,
     val rightBoundX: Float,
 )
@@ -51,6 +55,8 @@ data class WordFlow3DLayoutMetrics(
     val restBaselineY: Float,
     val lyricAreaLeftPx: Float,
     val lyricAreaRightPx: Float,
+    val lyricAreaTopPx: Float,
+    val lyricAreaBottomPx: Float,
     val lyricAreaWidthPx: Float,
     val lyricFitWidthPx: Float,
     val clockCenterX: Float,
@@ -66,7 +72,7 @@ data class WordFlow3DLayoutMetrics(
 
 /**
  * Perspective scale factor `scale(d) = 1 / (1 + k * d)`.
- * With `k = 0.22`: d=0 -> 1.00, d=1 -> 0.82, d=2 -> 0.69, d=3 -> 0.60, d=4 -> 0.53.
+ * With `k = 0.42`: d=0 -> 1.00, d=1 -> 0.70, d=2 -> 0.54, d=3 -> 0.44, d=4 -> 0.37.
  */
 fun depthScale(d: Float, k: Float = PERSPECTIVE_K): Float {
     val safeD = d.coerceAtLeast(0f)
@@ -75,7 +81,7 @@ fun depthScale(d: Float, k: Float = PERSPECTIVE_K): Float {
 
 /**
  * Smoothly interpolated opacity for continuous depth `d`:
- * d0 = 1.00, d1 = 0.92, d2 = 0.78, d3 = 0.62, d4 = 0.48.
+ * d0 = 1.00, d1 = 0.90, d2 = 0.72, d3 = 0.55, d4 = 0.40.
  */
 fun depthAlpha(d: Float): Float {
     if (d <= 0f) return DEPTH_ALPHAS[0]
@@ -89,6 +95,21 @@ fun depthAlpha(d: Float): Float {
     val a0 = DEPTH_ALPHAS[lower]
     val a1 = DEPTH_ALPHAS[lower + 1]
     return a0 + (a1 - a0) * frac
+}
+
+/**
+ * Smoothly interpolated depth-of-field blur radius (dp) for continuous depth `d` (API 31+):
+ * d0 = 0.0 dp, d1 = 0.8 dp, d2 = 1.6 dp, d3 = 2.4 dp, d4 = 3.0 dp.
+ */
+fun depthBlurDp(d: Float): Float {
+    if (d <= 0f) return DEPTH_BLUR_DP[0]
+    val lastIdx = DEPTH_BLUR_DP.lastIndex
+    if (d >= lastIdx.toFloat()) return DEPTH_BLUR_DP[lastIdx]
+    val lower = floor(d.toDouble()).toInt().coerceIn(0, lastIdx - 1)
+    val frac = d - lower.toFloat()
+    val b0 = DEPTH_BLUR_DP[lower]
+    val b1 = DEPTH_BLUR_DP[lower + 1]
+    return b0 + (b1 - b0) * frac
 }
 
 /**
@@ -167,21 +188,24 @@ fun projectWord3D(
         baselineY = baselineY,
         rotationXDeg = rotationXDeg,
         alpha = depthAlpha(safeD),
+        blurDp = depthBlurDp(safeD),
         leftBoundX = clampedX - scaledHalfW,
         rightBoundX = clampedX + scaledHalfW,
     )
 }
 
 /**
- * Computes portrait or landscape 3D word-flow layout metrics, preserving:
+ * Computes portrait or landscape 3D word-flow layout metrics:
  * - Portrait: clock at top center, vanishing point at `(laneCenterX, clockBottomY + 12 dp)`,
  *   `restY` at exact 50% of full window height.
- * - Landscape: inset-padded width split into equal halves — clock centered in the left half,
- *   lyrics in the right half (`laneCenterX = right half center`, `restY = 50% window height`,
- *   `vanishingPointY = insetTopPx + 12 dp`, fit width = 90% of right half).
- * - Auto-fit: solves for the largest font size (up to `defaultBigSp`, max 88 sp) such that for
- *   every neighbouring pair `(d, d + 1)`, `y(d) - y(d + 1) >= 0.85 * lineHeight(d + 1)`.
- *   If it cannot fit at the 40 sp minimum, reduces `visibleWordCount` down to minimum 2.
+ * - Landscape: lyric area is the whole right half of the window (respecting horizontal & vertical
+ *   safe/cutout insets, with no reserved top header band), `VP.y = areaTop + 8% * areaHeight`,
+ *   `restY = windowHeight * 0.52`, and clock vertically centered in the left half on that same
+ *   `restY` midline.
+ * - Auto-fit: solves for the largest font size (default 84 sp portrait / 76 sp landscape,
+ *   max 104 sp) such that for every neighbouring pair `(d, d + 1)`,
+ *   `y(d) - y(d + 1) >= 0.85 * lineHeight(d + 1)`. If it cannot fit at the 40 sp minimum,
+ *   reduces `visibleWordCount` down to minimum 2.
  */
 fun computeWordFlow3DLayout(
     windowWidthPx: Float,
@@ -219,11 +243,12 @@ fun computeWordFlow3DLayout(
     val naturalClockHeightPx = (19f + 68f) * spToPx + 2f * safeDensity
     val naturalClockWidthPx = 200f * spToPx
 
-    val restY = safeH * 0.5f
-
+    val restY: Float
     val laneCenterX: Float
     val lyricAreaLeftPx: Float
     val lyricAreaRightPx: Float
+    val lyricAreaTopPx: Float
+    val lyricAreaBottomPx: Float
     val lyricAreaWidthPx: Float
     val clockCenterX: Float
     val clockCenterY: Float
@@ -233,6 +258,7 @@ fun computeWordFlow3DLayout(
     val vanishingPointY: Float
 
     if (!isLandscape) {
+        restY = safeH * 0.5f
         laneCenterX = safeW * 0.5f
         val halfSafeWidth = minOf(
             (laneCenterX - insetLeftPx).coerceAtLeast(1f),
@@ -241,6 +267,8 @@ fun computeWordFlow3DLayout(
         lyricAreaWidthPx = halfSafeWidth * 2f
         lyricAreaLeftPx = laneCenterX - halfSafeWidth
         lyricAreaRightPx = laneCenterX + halfSafeWidth
+        lyricAreaTopPx = insetTopPx.coerceIn(0f, safeH - 1f)
+        lyricAreaBottomPx = (safeH - insetBottomPx).coerceIn(lyricAreaTopPx + 1f, safeH)
 
         // Keep clock at top center; shrink clock on very short portrait screens so 3D flow retains room
         val minFlowHeightFor2AtMinSp =
@@ -259,25 +287,31 @@ fun computeWordFlow3DLayout(
         clockCenterY = clockTopY + naturalClockHeightPx * clockScale * 0.5f
         vanishingPointY = clockBottomY + vpClearancePx
     } else {
-        // Landscape: split inset-padded content area into two equal halves (clock left, lyrics right)
+        // Landscape: whole right half between safe insets; clock centered in left half on restY
         val safeLeft = insetLeftPx.coerceIn(0f, safeW * 0.4f)
         val safeRight = (safeW - insetRightPx).coerceIn(safeLeft + 2f, safeW)
-        val halfWidth = (safeRight - safeLeft) * 0.5f
-
-        clockCenterX = safeLeft + halfWidth * 0.5f
-        laneCenterX = safeLeft + halfWidth * 1.5f
-        lyricAreaLeftPx = safeLeft + halfWidth
+        val balancedMid = safeLeft + (safeRight - safeLeft) * 0.5f
+        lyricAreaLeftPx = maxOf(safeW * 0.5f, balancedMid).coerceAtMost(safeRight - 1f)
         lyricAreaRightPx = safeRight
-        lyricAreaWidthPx = halfWidth
+        lyricAreaWidthPx = (lyricAreaRightPx - lyricAreaLeftPx).coerceAtLeast(1f)
+        laneCenterX = lyricAreaLeftPx + lyricAreaWidthPx * 0.5f
 
-        val safeVerticalH = (safeH - insetTopPx - insetBottomPx).coerceAtLeast(48f * safeDensity)
-        val scaleByWidth = (halfWidth * 0.85f) / naturalClockWidthPx
-        val scaleByHeight = (safeVerticalH * 0.70f) / naturalClockHeightPx
-        clockScale = minOf(scaleByWidth, scaleByHeight).coerceIn(0.45f, 1.0f)
+        lyricAreaTopPx = insetTopPx.coerceIn(0f, safeH * 0.4f)
+        lyricAreaBottomPx = (safeH - insetBottomPx).coerceIn(lyricAreaTopPx + 1f, safeH)
+        val areaHeight = (lyricAreaBottomPx - lyricAreaTopPx).coerceAtLeast(1f)
+
+        vanishingPointY = lyricAreaTopPx + areaHeight * LANDSCAPE_VP_TOP_FRACTION
+        restY = safeH * LANDSCAPE_REST_Y_FRACTION
+
+        val leftHalfWidth = (lyricAreaLeftPx - safeLeft).coerceAtLeast(1f)
+        clockCenterX = safeLeft + leftHalfWidth * 0.5f
         clockCenterY = restY
+
+        val scaleByWidth = (leftHalfWidth * 0.85f) / naturalClockWidthPx
+        val scaleByHeight = (areaHeight * 0.70f) / naturalClockHeightPx
+        clockScale = minOf(scaleByWidth, scaleByHeight).coerceIn(0.45f, 1.0f)
         clockTopY = restY - (naturalClockHeightPx * clockScale * 0.5f)
         clockBottomY = restY + (naturalClockHeightPx * clockScale * 0.5f)
-        vanishingPointY = insetTopPx + vpClearancePx
     }
 
     val availableVerticalPx = (restY - vanishingPointY).coerceAtLeast(1f)
@@ -329,6 +363,8 @@ fun computeWordFlow3DLayout(
         restBaselineY = restBaselineY,
         lyricAreaLeftPx = lyricAreaLeftPx,
         lyricAreaRightPx = lyricAreaRightPx,
+        lyricAreaTopPx = lyricAreaTopPx,
+        lyricAreaBottomPx = lyricAreaBottomPx,
         lyricAreaWidthPx = lyricAreaWidthPx,
         lyricFitWidthPx = lyricAreaWidthPx * WORD_FIT_WIDTH_FRACTION,
         clockCenterX = clockCenterX,

@@ -227,6 +227,7 @@ private fun LockLyricsHomeShell(
         )
     }
     val edgeGlowActive = state.settings.isEdgeGlowActive(isBatterySaverOn)
+    val depthDustActive = state.settings.isDepthDustActive(isBatterySaverOn)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 840.dp
@@ -271,6 +272,7 @@ private fun LockLyricsHomeShell(
                         HomeTab.LYRICS -> InAppLyricsPreview(
                             state = state,
                             edgeGlowEnabled = edgeGlowActive,
+                            depthDustEnabled = depthDustActive,
                             controlActions = previewControlActions,
                             onRetry = { debugViewModel.retryCurrentSongLyrics() },
                         )
@@ -330,6 +332,7 @@ private fun LockLyricsHomeShell(
                         HomeTab.LYRICS -> InAppLyricsPreview(
                             state = state,
                             edgeGlowEnabled = edgeGlowActive,
+                            depthDustEnabled = depthDustActive,
                             controlActions = previewControlActions,
                             onRetry = { debugViewModel.retryCurrentSongLyrics() },
                         )
@@ -348,6 +351,7 @@ private fun LockLyricsHomeShell(
 private fun InAppLyricsPreview(
     state: com.example.ui.debug.DebugUiState,
     edgeGlowEnabled: Boolean,
+    depthDustEnabled: Boolean,
     controlActions: LyricsControlActions,
     onRetry: () -> Unit,
 ) {
@@ -360,7 +364,7 @@ private fun InAppLyricsPreview(
                 edgeGlowEnabled = edgeGlowEnabled,
                 cornerRadiusDp = state.settings.cornerRadiusDp,
                 wordsOnScreen = state.settings.wordsOnScreen,
-                speedLinesEnabled = state.settings.speedLinesEnabled,
+                depthDustEnabled = depthDustEnabled,
                 tiltParallaxEnabled = state.settings.tiltParallaxEnabled,
             )
         }

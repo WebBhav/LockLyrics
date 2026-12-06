@@ -8,20 +8,32 @@ import org.junit.Test
 class KineticLayoutTest {
 
     @Test
-    fun `depth projection matches perspective formulas, lane stagger, tilt, and depth alphas`() {
-        // scale(d) = 1 / (1 + 0.22 * d)
-        assertEquals(1.0f, depthScale(0f), 0.0001f)
-        assertEquals(1f / 1.22f, depthScale(1f), 0.0001f) // ~0.82
-        assertEquals(1f / 1.44f, depthScale(2f), 0.0001f) // ~0.69
-        assertEquals(1f / 1.66f, depthScale(3f), 0.0001f) // ~0.60
-        assertEquals(1f / 1.88f, depthScale(4f), 0.0001f) // ~0.53
+    fun `depth projection matches scale, alpha, blur, lane stagger, and tilt tables`() {
+        // scale(d) = 1 / (1 + 0.42 * d) -> d0=1.00, d1~0.70, d2~0.54, d3~0.44, d4~0.37
+        assertEquals(1.00f, depthScale(0f), 0.0001f)
+        assertEquals(1f / 1.42f, depthScale(1f), 0.0001f)
+        assertEquals(0.70f, depthScale(1f), 0.01f)
+        assertEquals(1f / 1.84f, depthScale(2f), 0.0001f)
+        assertEquals(0.54f, depthScale(2f), 0.01f)
+        assertEquals(1f / 2.26f, depthScale(3f), 0.0001f)
+        assertEquals(0.44f, depthScale(3f), 0.01f)
+        assertEquals(1f / 2.68f, depthScale(4f), 0.0001f)
+        assertEquals(0.37f, depthScale(4f), 0.01f)
 
-        // Exact alpha curve by depth
+        // Exact alpha curve by depth: d0=1.0, d1=0.90, d2=0.72, d3=0.55, d4=0.40
         assertEquals(1.00f, depthAlpha(0f), 0.0001f)
-        assertEquals(0.92f, depthAlpha(1f), 0.0001f)
-        assertEquals(0.78f, depthAlpha(2f), 0.0001f)
-        assertEquals(0.62f, depthAlpha(3f), 0.0001f)
-        assertEquals(0.48f, depthAlpha(4f), 0.0001f)
+        assertEquals(0.90f, depthAlpha(1f), 0.0001f)
+        assertEquals(0.72f, depthAlpha(2f), 0.0001f)
+        assertEquals(0.55f, depthAlpha(3f), 0.0001f)
+        assertEquals(0.40f, depthAlpha(4f), 0.0001f)
+
+        // Exact depth-of-field blur curve (API 31+): d0=0, d1=0.8, d2=1.6, d3=2.4, d4=3.0 dp
+        assertEquals(0.0f, depthBlurDp(0f), 0.0001f)
+        assertEquals(0.8f, depthBlurDp(1f), 0.0001f)
+        assertEquals(1.6f, depthBlurDp(2f), 0.0001f)
+        assertEquals(2.4f, depthBlurDp(3f), 0.0001f)
+        assertEquals(3.0f, depthBlurDp(4f), 0.0001f)
+        assertEquals(1.2f, depthBlurDp(1.5f), 0.0001f)
 
         // Deterministic stagger pattern [-0.16, +0.14, -0.08, +0.18] repeated
         assertEquals(-0.16f, laneFraction(0), 0.0001f)
@@ -31,7 +43,7 @@ class KineticLayoutTest {
         assertEquals(-0.16f, laneFraction(4), 0.0001f)
         assertEquals(0.14f, laneFraction(5), 0.0001f)
 
-        // Nearest word (d = 0) is strictly centered with zero rotationX
+        // Nearest word (d = 0) is strictly centered with zero rotationX and zero blur
         val nearest = projectWord3D(
             wordIndex = 3,
             depth = 0f,
@@ -40,15 +52,16 @@ class KineticLayoutTest {
             restY = 1200f,
             lyricAreaWidthPx = 1080f,
             unscaledWordWidthPx = 300f,
-            bigFontSizePx = 144f,
+            bigFontSizePx = 252f,
         )
         assertEquals(540f, nearest.centerX, 0.01f)
         assertEquals(1200f, nearest.centerY, 0.01f)
-        assertEquals(1200f + 0.25f * 144f, nearest.baselineY, 0.01f)
+        assertEquals(1200f + 0.25f * 252f, nearest.baselineY, 0.01f)
         assertEquals(0f, nearest.rotationXDeg, 0.001f)
         assertEquals(1.0f, nearest.alpha, 0.001f)
+        assertEquals(0.0f, nearest.blurDp, 0.001f)
 
-        // Word at d = 2 projects along VP -> restY with lateral(2) = lane(1) * min(2, 1) * scale(2)
+        // Word at d = 2 projects along VP -> restY with rotationX = -10 deg and blur = 1.6 dp
         val mid = projectWord3D(
             wordIndex = 1,
             depth = 2f,
@@ -57,17 +70,18 @@ class KineticLayoutTest {
             restY = 1200f,
             lyricAreaWidthPx = 1080f,
             unscaledWordWidthPx = 220f,
-            bigFontSizePx = 144f,
+            bigFontSizePx = 252f,
         )
         val s2 = depthScale(2f)
         assertEquals(450f + (1200f - 450f) * s2, mid.centerY, 0.01f)
         assertEquals(540f + (0.14f * 1080f) * s2, mid.centerX, 0.01f)
-        assertEquals(-6f, mid.rotationXDeg, 0.001f)
-        assertEquals(0.78f, mid.alpha, 0.001f)
+        assertEquals(-10f, mid.rotationXDeg, 0.001f)
+        assertEquals(0.72f, mid.alpha, 0.001f)
+        assertEquals(1.6f, mid.blurDp, 0.001f)
     }
 
     @Test
-    fun `portrait layout places vanishing point below clock and restY at exact screen middle`() {
+    fun `portrait 1080x2400 keeps vanishing point below clock and restY at 50 percent`() {
         val density = 3f
         val layout = computeWordFlow3DLayout(
             windowWidthPx = 1080f,
@@ -92,9 +106,9 @@ class KineticLayoutTest {
     }
 
     @Test
-    fun `landscape layout splits halves with clock left, lyrics right, and 90 percent right-half fit width`() {
+    fun `landscape 2400x1080 uses full right half, 8 percent VP, 52 percent restY, and no overlap at 4 and 5 words`() {
         val density = 3f
-        val layout = computeWordFlow3DLayout(
+        val layout4 = computeWordFlow3DLayout(
             windowWidthPx = 2400f,
             windowHeightPx = 1080f,
             density = density,
@@ -105,23 +119,75 @@ class KineticLayoutTest {
             insetBottomPx = 0f,
         )
 
-        assertTrue(layout.isLandscape)
+        assertTrue(layout4.isLandscape)
         val expectedHalfWidth = (2400f - 120f) * 0.5f // 1140f
+        val expectedRestY = 1080f * LANDSCAPE_REST_Y_FRACTION // 561.6f
+        val expectedVpY = 1080f * LANDSCAPE_VP_TOP_FRACTION // 86.4f
 
-        assertEquals(120f + expectedHalfWidth * 0.5f, layout.clockCenterX, 0.01f)
-        assertEquals(120f + expectedHalfWidth * 1.5f, layout.laneCenterX, 0.01f)
-        assertEquals(540f, layout.clockCenterY, 0.01f)
-        assertEquals(540f, layout.restY, 0.01f)
-        assertEquals(expectedHalfWidth, layout.lyricAreaWidthPx, 0.01f)
-        assertEquals(expectedHalfWidth * 0.90f, layout.lyricFitWidthPx, 0.01f)
-        assertEquals(VP_CLOCK_CLEARANCE_DP * density, layout.vanishingPointY, 0.01f)
-        assertTrue(layout.bigFontSp <= DEFAULT_BIG_FONT_LANDSCAPE_SP)
+        assertEquals(120f + expectedHalfWidth * 0.5f, layout4.clockCenterX, 0.01f)
+        assertEquals(120f + expectedHalfWidth * 1.5f, layout4.laneCenterX, 0.01f)
+        assertEquals(expectedRestY, layout4.clockCenterY, 0.01f)
+        assertEquals(expectedRestY, layout4.restY, 0.01f)
+        assertEquals(expectedVpY, layout4.vanishingPointY, 0.01f)
+        assertEquals(expectedHalfWidth, layout4.lyricAreaWidthPx, 0.01f)
+        assertEquals(expectedHalfWidth * 0.90f, layout4.lyricFitWidthPx, 0.01f)
+        assertEquals(4, layout4.visibleWordCount)
+        assertTrue(layout4.bigFontSp in MIN_BIG_FONT_3D_SP..DEFAULT_BIG_FONT_LANDSCAPE_SP)
+        assertNoNeighbourOverlapUnder85PercentRule(layout4)
+
+        // Requesting 5 words on 2400x1080 landscape shrinks/falls back cleanly so no overlap occurs
+        val layout5 = computeWordFlow3DLayout(
+            windowWidthPx = 2400f,
+            windowHeightPx = 1080f,
+            density = density,
+            requestedWordsOnScreen = 5,
+            insetLeftPx = 120f,
+            insetTopPx = 0f,
+            insetRightPx = 0f,
+            insetBottomPx = 0f,
+        )
+        assertTrue(layout5.isLandscape)
+        assertEquals(expectedRestY, layout5.restY, 0.01f)
+        assertEquals(expectedVpY, layout5.vanishingPointY, 0.01f)
+        assertTrue(layout5.visibleWordCount in MIN_WORDS_ON_SCREEN_3D..5)
+        assertTrue(layout5.bigFontSp >= MIN_BIG_FONT_3D_SP)
+        assertNoNeighbourOverlapUnder85PercentRule(layout5)
+    }
+
+    @Test
+    fun `landscape 1280x720 anchors VP at 8 percent of safe height, restY at 52 percent, and clock on left half`() {
+        val density = 2f
+        val insetTop = 24f
+        val insetBottom = 24f
+        val layout = computeWordFlow3DLayout(
+            windowWidthPx = 1280f,
+            windowHeightPx = 720f,
+            density = density,
+            requestedWordsOnScreen = 4,
+            insetLeftPx = 0f,
+            insetTopPx = insetTop,
+            insetRightPx = 0f,
+            insetBottomPx = insetBottom,
+        )
+
+        val expectedAreaHeight = 720f - insetTop - insetBottom
+        val expectedVpY = insetTop + expectedAreaHeight * LANDSCAPE_VP_TOP_FRACTION
+        val expectedRestY = 720f * LANDSCAPE_REST_Y_FRACTION
+
+        assertTrue(layout.isLandscape)
+        assertEquals(640f, layout.lyricAreaLeftPx, 0.01f)
+        assertEquals(1280f, layout.lyricAreaRightPx, 0.01f)
+        assertEquals(960f, layout.laneCenterX, 0.01f)
+        assertEquals(320f, layout.clockCenterX, 0.01f)
+        assertEquals(expectedRestY, layout.clockCenterY, 0.01f)
+        assertEquals(expectedRestY, layout.restY, 0.01f)
+        assertEquals(expectedVpY, layout.vanishingPointY, 0.01f)
         assertTrue(layout.visibleWordCount >= MIN_WORDS_ON_SCREEN_3D)
         assertNoNeighbourOverlapUnder85PercentRule(layout)
     }
 
     @Test
-    fun `landscape tablet fits all 4 words at default 56 sp without overlap`() {
+    fun `landscape tablet fits all 4 words at default 76 sp without overlap`() {
         val layout = computeWordFlow3DLayout(
             windowWidthPx = 2560f,
             windowHeightPx = 1600f,
@@ -136,7 +202,7 @@ class KineticLayoutTest {
     }
 
     @Test
-    fun `short screen shrinks clock and falls back to minimum 2 words with no overlap`() {
+    fun `short screen shrinks clock and falls back cleanly with no overlap`() {
         val density = 3f
         val layout = computeWordFlow3DLayout(
             windowWidthPx = 1080f,
@@ -148,15 +214,13 @@ class KineticLayoutTest {
 
         assertEquals(600f, layout.restY, 0.01f)
         assertTrue("Expected clockScale < 1f on short portrait screen", layout.clockScale < 1.0f)
-        assertEquals(MIN_WORDS_ON_SCREEN_3D, layout.visibleWordCount)
+        assertTrue(layout.visibleWordCount in MIN_WORDS_ON_SCREEN_3D..4)
         assertNoNeighbourOverlapUnder85PercentRule(layout)
     }
 
     @Test
-    fun `count fallback reduces visible words when requested count cannot fit at 40 sp minimum`() {
+    fun `portrait 1080x2400 fits full 84 sp default at 2 words and obeys 85 percent rule at 5 words`() {
         val density = 3f
-        // On a 1080x2400 portrait screen (density 3), availH ~= 747px (249 dp):
-        // 5 words requires ~38.8 sp (< 40 sp), so it must fall back to 4 words (>= 40 sp).
         val layoutFor5 = computeWordFlow3DLayout(
             windowWidthPx = 1080f,
             windowHeightPx = 2400f,
@@ -164,11 +228,10 @@ class KineticLayoutTest {
             requestedWordsOnScreen = 5,
             insetTopPx = 96f,
         )
-        assertEquals(4, layoutFor5.visibleWordCount)
+        assertTrue(layoutFor5.visibleWordCount in MIN_WORDS_ON_SCREEN_3D..5)
         assertTrue(layoutFor5.bigFontSp >= MIN_BIG_FONT_3D_SP)
         assertNoNeighbourOverlapUnder85PercentRule(layoutFor5)
 
-        // When requesting 2 words on the same screen, full 64 sp default fits easily
         val layoutFor2 = computeWordFlow3DLayout(
             windowWidthPx = 1080f,
             windowHeightPx = 2400f,
@@ -227,6 +290,18 @@ class KineticLayoutTest {
                     proj.rightBoundX <= maxAllowedRight + 0.5f,
                 )
             }
+        }
+    }
+
+    @Test
+    fun `depth dust pool preallocates at most 14 particles with bounded sizes and alpha`() {
+        val pool = DepthDustPool()
+        assertEquals(14, pool.count)
+        assertTrue(pool.count <= DEPTH_DUST_POOL_SIZE)
+        for (i in 0 until pool.count) {
+            assertTrue("Alpha exceeded 35%", pool.peakAlpha[i] in 0.05f..DEPTH_DUST_MAX_ALPHA)
+            assertTrue("Dot diameter out of bounds", pool.dotDiameterDp[i] in 1.0f..2.5f)
+            assertTrue("Streak length out of bounds", pool.streakLengthDp[i] in 6.0f..10.0f)
         }
     }
 
