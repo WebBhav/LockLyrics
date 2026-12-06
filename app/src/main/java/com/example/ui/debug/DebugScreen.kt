@@ -1,6 +1,8 @@
 package com.example.ui.debug
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,9 +31,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -39,7 +45,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lyrics
@@ -66,8 +74,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,10 +101,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.lyrics.LyricsResult
+import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.model.NowPlaying
 import com.example.domain.lyrics.CleanedTrackMetadata
 import com.example.domain.sync.SyncState
 import com.example.ui.theme.LocalExtendedColors
+import com.example.util.CrashLogger
 import com.example.util.PermissionHelper
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -106,15 +120,28 @@ fun DebugScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var lastCrashTrace by remember { mutableStateOf(CrashLogger.readLastCrash(context)) }
+    var hasPromptedNotificationPermission by rememberSaveable { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissions(context)
+        lastCrashTrace = CrashLogger.readLastCrash(context)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) {
         viewModel.refreshPermissions(context)
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPromptedNotificationPermission &&
+            !PermissionHelper.isPostNotificationsGranted(context)
+        ) {
+            hasPromptedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val primaryGlow = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -169,6 +196,24 @@ fun DebugScreen(
                     )
                 }
 
+                if (!lastCrashTrace.isNullOrBlank()) {
+                    item(key = "crash_report") {
+                        CrashReportCard(
+                            crashTrace = lastCrashTrace.orEmpty(),
+                            onCopy = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("LockLyrics Crash Log", lastCrashTrace.orEmpty())
+                                )
+                            },
+                            onClear = {
+                                CrashLogger.clearLastCrash(context)
+                                lastCrashTrace = null
+                            },
+                        )
+                    }
+                }
+
                 item(key = "now_playing") {
                     NowPlayingDebugCard(
                         nowPlaying = state.nowPlaying,
@@ -205,8 +250,13 @@ fun DebugScreen(
 
                 item(key = "sync_offset") {
                     SyncOffsetCard(
-                        offsetMs = state.settings.offsetMs,
-                        onOffsetChange = { viewModel.setOffsetMs(it) },
+                        hasActiveSong = state.syncState.songKey.isNotBlank(),
+                        songLabel = listOf(state.nowPlaying.title, state.nowPlaying.artist)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · "),
+                        offsetMs = state.syncState.offsetMs,
+                        onOffsetChange = { viewModel.setCurrentSongOffsetMs(it) },
+                        onReset = { viewModel.resetCurrentSongOffsetMs() },
                     )
                 }
 
@@ -1153,8 +1203,11 @@ private fun LyricsDiagnosticsCard(
 
 @Composable
 private fun SyncOffsetCard(
+    hasActiveSong: Boolean,
+    songLabel: String,
     offsetMs: Int,
     onOffsetChange: (Int) -> Unit,
+    onReset: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -1202,6 +1255,22 @@ private fun SyncOffsetCard(
             }
 
             Text(
+                text = if (hasActiveSong) {
+                    stringResource(R.string.sync_offset_active_track, songLabel)
+                } else {
+                    stringResource(R.string.sync_offset_no_track)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (hasActiveSong) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Text(
                 text = stringResource(R.string.sync_offset_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1209,11 +1278,16 @@ private fun SyncOffsetCard(
 
             Slider(
                 value = offsetMs.toFloat(),
+                enabled = hasActiveSong,
                 onValueChange = { raw ->
-                    val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(-2000, 2000)
+                    val step = SongOffsetRepository.STEP_MS
+                    val snapped = ((raw / step).roundToInt() * step).coerceIn(
+                        SongOffsetRepository.MIN_OFFSET_MS,
+                        SongOffsetRepository.MAX_OFFSET_MS,
+                    )
                     onOffsetChange(snapped)
                 },
-                valueRange = -2000f..2000f,
+                valueRange = SongOffsetRepository.MIN_OFFSET_MS.toFloat()..SongOffsetRepository.MAX_OFFSET_MS.toFloat(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sync_offset_slider"),
@@ -1225,13 +1299,13 @@ private fun SyncOffsetCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "-2000 ms",
+                    text = "-5000 ms",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(
-                    onClick = { onOffsetChange(0) },
-                    enabled = offsetMs != 0,
+                    onClick = onReset,
+                    enabled = hasActiveSong && offsetMs != 0,
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("sync_offset_reset_button"),
@@ -1239,10 +1313,130 @@ private fun SyncOffsetCard(
                     Text(text = stringResource(R.string.action_reset))
                 }
                 Text(
-                    text = "+2000 ms",
+                    text = "+5000 ms",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrashReportCard(
+    crashTrace: String,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+) {
+    var copied by remember(crashTrace) { mutableStateOf(false) }
+    val verticalScroll = rememberScrollState()
+    val horizontalScroll = rememberScrollState()
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("crash_report_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f),
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = stringResource(R.string.cd_crash_report),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.crash_report_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.crash_report_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 260.dp)
+                    .testTag("crash_report_scroll_box"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(verticalScroll)
+                        .horizontalScroll(horizontalScroll)
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        text = crashTrace,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("crash_report_text"),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onCopy()
+                        copied = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("copy_crash_log_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            if (copied) R.string.action_copied else R.string.action_copy
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onClear,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("clear_crash_log_button"),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_clear),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }

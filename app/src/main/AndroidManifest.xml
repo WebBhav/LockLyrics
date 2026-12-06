@@ -5,7 +5,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
@@ -46,15 +45,17 @@
 
         <activity
             android:name=".ui.lockscreen.LockScreenLyricsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
+            android:screenOrientation="fullUser"
             android:showWhenLocked="true"
             android:theme="@style/Theme.LockLyrics"
             android:turnScreenOn="true" />
 
         <service
-            android:name=".service.NowPlayingListenerService"
+            android:name="com.example.service.NowPlayingListenerService"
             android:exported="true"
             android:label="@string/listener_service_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
@@ -64,13 +65,9 @@
         </service>
 
         <service
-            android:name=".service.LyricsForegroundService"
+            android:name="com.example.service.LyricsForegroundService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Displays real-time synchronized song lyrics on the lock screen and notification shade during active music playback." />
-        </service>
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>

@@ -75,7 +75,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.lyrics.SongOffsetRepository
+import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsStyle
 import com.example.data.settings.ThemeMode
+import com.example.domain.lyrics.PunctuationMode
 import com.example.ui.lockscreen.LockScreenLyricsActivity
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.OutfitFontFamily
@@ -266,6 +270,176 @@ fun SettingsScreen(
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                            // Lyrics Style: Word by word / Full lines
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_lyrics_style),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("lyrics_style_selector"),
+                                ) {
+                                    val styles = listOf(
+                                        LyricsStyle.WORD_BY_WORD to R.string.lyrics_style_word_by_word,
+                                        LyricsStyle.FULL_LINES to R.string.lyrics_style_full_lines,
+                                    )
+                                    styles.forEachIndexed { index, (style, labelRes) ->
+                                        SegmentedButton(
+                                            selected = state.settings.lyricsStyle == style,
+                                            onClick = { viewModel.setLyricsStyle(style) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = styles.size,
+                                            ),
+                                            modifier = Modifier.testTag(
+                                                "lyrics_style_${style.name.lowercase()}"
+                                            ),
+                                        ) {
+                                            Text(stringResource(labelRes))
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // Punctuation: Minimal / None / Original (default Minimal)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_punctuation_mode),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("punctuation_mode_selector"),
+                                ) {
+                                    val modes = listOf(
+                                        PunctuationMode.MINIMAL to R.string.punctuation_minimal,
+                                        PunctuationMode.NONE to R.string.punctuation_none,
+                                        PunctuationMode.ORIGINAL to R.string.punctuation_original,
+                                    )
+                                    modes.forEachIndexed { index, (mode, labelRes) ->
+                                        SegmentedButton(
+                                            selected = state.settings.punctuationMode == mode,
+                                            onClick = { viewModel.setPunctuationMode(mode) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = modes.size,
+                                            ),
+                                            modifier = Modifier.testTag(
+                                                "punctuation_mode_${mode.name.lowercase()}"
+                                            ),
+                                        ) {
+                                            Text(stringResource(labelRes))
+                                        }
+                                    }
+                                }
+                                val punctDescRes = when (state.settings.punctuationMode) {
+                                    PunctuationMode.MINIMAL -> R.string.punctuation_desc_minimal
+                                    PunctuationMode.NONE -> R.string.punctuation_desc_none
+                                    PunctuationMode.ORIGINAL -> R.string.punctuation_desc_original
+                                }
+                                Text(
+                                    text = stringResource(punctDescRes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // Edge glow: On / Off (auto-off when Battery Saver is active) + Corner Radius
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_edge_glow),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("edge_glow_selector"),
+                                ) {
+                                    val options = listOf(
+                                        true to R.string.edge_glow_on,
+                                        false to R.string.edge_glow_off,
+                                    )
+                                    options.forEachIndexed { index, (enabled, labelRes) ->
+                                        SegmentedButton(
+                                            selected = state.settings.edgeGlowEnabled == enabled,
+                                            onClick = { viewModel.setEdgeGlowEnabled(enabled) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = options.size,
+                                            ),
+                                            modifier = Modifier.testTag(
+                                                if (enabled) "edge_glow_on" else "edge_glow_off"
+                                            ),
+                                        ) {
+                                            Text(stringResource(labelRes))
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = stringResource(R.string.settings_edge_glow_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                if (state.settings.edgeGlowEnabled && state.isBatterySaverOn) {
+                                    Text(
+                                        text = stringResource(R.string.settings_edge_glow_battery_saver_note),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extendedColors.statusPending,
+                                        modifier = Modifier.testTag("edge_glow_battery_saver_note"),
+                                    )
+                                }
+
+                                if (state.settings.edgeGlowEnabled) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_corner_radius),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "${state.settings.cornerRadiusDp.roundToInt()} dp",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.testTag("corner_radius_value"),
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(R.string.settings_corner_radius_desc),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Slider(
+                                        value = state.settings.cornerRadiusDp,
+                                        onValueChange = { raw ->
+                                            viewModel.setCornerRadiusDp(raw.roundToInt().toFloat())
+                                        },
+                                        valueRange = AppSettings.MIN_CORNER_RADIUS_DP..AppSettings.MAX_CORNER_RADIUS_DP,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("corner_radius_slider"),
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                             // Mode B: Ongoing public lock-screen notification
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -434,8 +608,10 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. Lyric Sync Offset
+                // 3. Per-Song Lyric Sync Offset (-5000..+5000 ms, 50 ms steps)
                 item(key = "sync_offset_settings") {
+                    val hasActiveSong = state.activeSongKey.isNotBlank()
+                    val offset = state.activeSongOffsetMs
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -471,7 +647,6 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
-                                val offset = state.settings.offsetMs
                                 Text(
                                     text = if (offset > 0) "+$offset ms" else "$offset ms",
                                     style = MaterialTheme.typography.labelMedium,
@@ -481,18 +656,39 @@ fun SettingsScreen(
                             }
 
                             Text(
+                                text = if (hasActiveSong) {
+                                    stringResource(R.string.sync_offset_active_track, state.activeSongLabel)
+                                } else {
+                                    stringResource(R.string.sync_offset_no_track)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (hasActiveSong) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+
+                            Text(
                                 text = stringResource(R.string.sync_offset_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
 
                             Slider(
-                                value = state.settings.offsetMs.toFloat(),
+                                value = offset.toFloat(),
+                                enabled = hasActiveSong,
                                 onValueChange = { raw ->
-                                    val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(-2000, 2000)
-                                    viewModel.setOffsetMs(snapped)
+                                    val step = SongOffsetRepository.STEP_MS
+                                    val snapped = ((raw / step).roundToInt() * step).coerceIn(
+                                        SongOffsetRepository.MIN_OFFSET_MS,
+                                        SongOffsetRepository.MAX_OFFSET_MS,
+                                    )
+                                    viewModel.setCurrentSongOffsetMs(snapped)
                                 },
-                                valueRange = -2000f..2000f,
+                                valueRange = SongOffsetRepository.MIN_OFFSET_MS.toFloat()..SongOffsetRepository.MAX_OFFSET_MS.toFloat(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("settings_offset_slider"),
@@ -504,13 +700,13 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "-2000 ms",
+                                    text = "-5000 ms",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 TextButton(
-                                    onClick = { viewModel.setOffsetMs(0) },
-                                    enabled = state.settings.offsetMs != 0,
+                                    onClick = { viewModel.resetCurrentSongOffsetMs() },
+                                    enabled = hasActiveSong && offset != 0,
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("settings_offset_reset"),
@@ -518,7 +714,7 @@ fun SettingsScreen(
                                     Text(stringResource(R.string.action_reset))
                                 }
                                 Text(
-                                    text = "+2000 ms",
+                                    text = "+5000 ms",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

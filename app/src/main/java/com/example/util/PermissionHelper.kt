@@ -56,6 +56,15 @@ object PermissionHelper {
         }
     }
 
+    fun areNotificationsEnabled(context: Context): Boolean {
+        return try {
+            isPostNotificationsGranted(context) &&
+                NotificationManagerCompat.from(context).areNotificationsEnabled()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun isFullScreenIntentAllowed(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val nm = context.getSystemService(NotificationManager::class.java)

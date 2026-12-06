@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.lyrics.SongOffsetRepository
+import com.example.domain.lyrics.PunctuationMode
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -26,21 +28,47 @@ enum class ThemeMode {
     LIGHT,
 }
 
+enum class LyricsStyle {
+    WORD_BY_WORD,
+    FULL_LINES,
+}
+
 data class AppSettings(
     /**
      * Set of allowed music player package names.
      * An empty set means ALL music apps are allowed (default behavior).
      */
     val allowedPackages: Set<String> = emptySet(),
-    val offsetMs: Int = 0,
+    /**
+     * Legacy global offset preserved as the default fallback for songs that have not yet saved
+     * a per-song offset in Room (`song_offsets`).
+     */
+    val legacyGlobalOffsetMs: Int = 0,
     val fontSizeSp: Float = 28f,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val lyricsStyle: LyricsStyle = LyricsStyle.WORD_BY_WORD,
+    val punctuationMode: PunctuationMode = PunctuationMode.MINIMAL,
+    val edgeGlowEnabled: Boolean = true,
+    val cornerRadiusDp: Float = DEFAULT_CORNER_RADIUS_DP,
     val lockScreenActivityEnabled: Boolean = true,
     val ongoingNotificationEnabled: Boolean = true,
 ) {
     fun isPackageAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false
         return allowedPackages.isEmpty() || packageName in allowedPackages
+    }
+
+    /**
+     * Edge glow is automatically disabled whenever Android Battery Saver is active.
+     */
+    fun isEdgeGlowActive(isBatterySaverOn: Boolean): Boolean {
+        return edgeGlowEnabled && !isBatterySaverOn
+    }
+
+    companion object {
+        const val DEFAULT_CORNER_RADIUS_DP = 40f
+        const val MIN_CORNER_RADIUS_DP = 0f
+        const val MAX_CORNER_RADIUS_DP = 64f
     }
 }
 
@@ -51,40 +79,52 @@ class SettingsRepository(private val context: Context) {
         val OFFSET_MS = intPreferencesKey("offset_ms")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val LYRICS_STYLE = stringPreferencesKey("lyrics_style")
+        val PUNCTUATION_MODE = stringPreferencesKey("punctuation_mode")
+        val EDGE_GLOW_ENABLED = booleanPreferencesKey("edge_glow_enabled")
+        val CORNER_RADIUS_DP = floatPreferencesKey("corner_radius_dp")
         val LOCK_SCREEN_ACTIVITY_ENABLED = booleanPreferencesKey("lock_screen_activity_enabled")
         val ONGOING_NOTIFICATION_ENABLED = booleanPreferencesKey("ongoing_notification_enabled")
     }
 
-    val settings: Flow<AppSettings> = context.lockLyricsDataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
+    val settings: Flow<AppSettings> by lazy {
+        context.lockLyricsDataStore.data
+            .catch { exception ->
+                if (exception is IOException) {
+                    emit(emptyPreferences())
+                } else {
+                    throw exception
+                }
             }
-        }
-        .map { prefs ->
-            val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
-            val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
-            AppSettings(
-                allowedPackages = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet(),
-                offsetMs = (prefs[Keys.OFFSET_MS] ?: 0).coerceIn(-2000, 2000),
-                fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 28f).coerceIn(18f, 44f),
-                themeMode = themeMode,
-                lockScreenActivityEnabled = prefs[Keys.LOCK_SCREEN_ACTIVITY_ENABLED] ?: true,
-                ongoingNotificationEnabled = prefs[Keys.ONGOING_NOTIFICATION_ENABLED] ?: true,
-            )
-        }
+            .map { prefs ->
+                val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
+                val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
+                val styleName = prefs[Keys.LYRICS_STYLE] ?: LyricsStyle.WORD_BY_WORD.name
+                val lyricsStyle = runCatching { LyricsStyle.valueOf(styleName) }
+                    .getOrDefault(LyricsStyle.WORD_BY_WORD)
+                val punctuationName = prefs[Keys.PUNCTUATION_MODE] ?: PunctuationMode.MINIMAL.name
+                val punctuationMode = runCatching { PunctuationMode.valueOf(punctuationName) }
+                    .getOrDefault(PunctuationMode.MINIMAL)
+                AppSettings(
+                    allowedPackages = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet(),
+                    legacyGlobalOffsetMs = (prefs[Keys.OFFSET_MS] ?: 0)
+                        .coerceIn(SongOffsetRepository.MIN_OFFSET_MS, SongOffsetRepository.MAX_OFFSET_MS),
+                    fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 28f).coerceIn(18f, 44f),
+                    themeMode = themeMode,
+                    lyricsStyle = lyricsStyle,
+                    punctuationMode = punctuationMode,
+                    edgeGlowEnabled = prefs[Keys.EDGE_GLOW_ENABLED] ?: true,
+                    cornerRadiusDp = (prefs[Keys.CORNER_RADIUS_DP] ?: AppSettings.DEFAULT_CORNER_RADIUS_DP)
+                        .coerceIn(AppSettings.MIN_CORNER_RADIUS_DP, AppSettings.MAX_CORNER_RADIUS_DP),
+                    lockScreenActivityEnabled = prefs[Keys.LOCK_SCREEN_ACTIVITY_ENABLED] ?: true,
+                    ongoingNotificationEnabled = prefs[Keys.ONGOING_NOTIFICATION_ENABLED] ?: true,
+                )
+            }
+    }
 
     suspend fun setAllowedPackages(packages: Set<String>) {
         context.lockLyricsDataStore.edit { prefs ->
             prefs[Keys.ALLOWED_PACKAGES] = packages
-        }
-    }
-
-    suspend fun setOffsetMs(offsetMs: Int) {
-        context.lockLyricsDataStore.edit { prefs ->
-            prefs[Keys.OFFSET_MS] = offsetMs.coerceIn(-2000, 2000)
         }
     }
 
@@ -97,6 +137,33 @@ class SettingsRepository(private val context: Context) {
     suspend fun setThemeMode(themeMode: ThemeMode) {
         context.lockLyricsDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = themeMode.name
+        }
+    }
+
+    suspend fun setLyricsStyle(lyricsStyle: LyricsStyle) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.LYRICS_STYLE] = lyricsStyle.name
+        }
+    }
+
+    suspend fun setPunctuationMode(mode: PunctuationMode) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.PUNCTUATION_MODE] = mode.name
+        }
+    }
+
+    suspend fun setEdgeGlowEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.EDGE_GLOW_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setCornerRadiusDp(radiusDp: Float) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.CORNER_RADIUS_DP] = radiusDp.coerceIn(
+                AppSettings.MIN_CORNER_RADIUS_DP,
+                AppSettings.MAX_CORNER_RADIUS_DP,
+            )
         }
     }
 

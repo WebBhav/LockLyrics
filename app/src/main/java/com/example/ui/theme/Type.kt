@@ -13,6 +13,7 @@ val OutfitFontFamily = FontFamily(
     Font(R.font.outfit, FontWeight.Medium),
     Font(R.font.outfit, FontWeight.SemiBold),
     Font(R.font.outfit, FontWeight.Bold),
+    Font(R.font.outfit, FontWeight.ExtraBold),
 )
 
 val PlusJakartaFontFamily = FontFamily(
@@ -26,6 +27,12 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
     Font(R.font.jetbrains_mono, FontWeight.Medium),
     Font(R.font.jetbrains_mono, FontWeight.SemiBold),
+)
+
+val CormorantGaramondFontFamily = FontFamily(
+    Font(R.font.cormorant_garamond, FontWeight.Light),
+    Font(R.font.cormorant_garamond, FontWeight.Normal),
+    Font(R.font.cormorant_garamond, FontWeight.Medium),
 )
 
 val LockLyricsTypography = Typography(

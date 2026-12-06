@@ -107,7 +107,11 @@ object LyricsNotificationHelper {
     const val NOTIFICATION_ID_FULLSCREEN = 4002
 
     const val EXTRA_OPEN_LYRICS = "com.example.extra.OPEN_LYRICS"
+    const val EXTRA_OPEN_SETTINGS = "com.example.extra.OPEN_SETTINGS"
     const val ACTION_STOP_SERVICE = "com.example.action.STOP_LYRICS_SERVICE"
+    const val ACTION_MEDIA_PREVIOUS = "com.example.action.MEDIA_PREVIOUS"
+    const val ACTION_MEDIA_PLAY_PAUSE = "com.example.action.MEDIA_PLAY_PAUSE"
+    const val ACTION_MEDIA_NEXT = "com.example.action.MEDIA_NEXT"
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -154,14 +158,17 @@ object LyricsNotificationHelper {
             createOpenLyricsPendingIntent(context)
         }
 
-        val stopIntent = Intent(context, LyricsForegroundService::class.java).apply {
-            action = ACTION_STOP_SERVICE
+        val prevPendingIntent = createServiceActionPendingIntent(context, ACTION_MEDIA_PREVIOUS, 104)
+        val playPausePendingIntent = createServiceActionPendingIntent(context, ACTION_MEDIA_PLAY_PAUSE, 105)
+        val nextPendingIntent = createServiceActionPendingIntent(context, ACTION_MEDIA_NEXT, 106)
+
+        val playPauseIcon = if (content.isPlaying) {
+            android.R.drawable.ic_media_pause
+        } else {
+            android.R.drawable.ic_media_play
         }
-        val stopPendingIntent = PendingIntent.getService(
-            context,
-            102,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        val playPauseLabel = context.getString(
+            if (content.isPlaying) R.string.notif_action_pause else R.string.notif_action_play
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_LIVE_LYRICS)
@@ -184,9 +191,19 @@ object LyricsNotificationHelper {
             .setShowWhen(false)
             .setContentIntent(tapPendingIntent)
             .addAction(
-                0,
-                context.getString(R.string.notif_action_stop),
-                stopPendingIntent,
+                android.R.drawable.ic_media_previous,
+                context.getString(R.string.notif_action_previous),
+                prevPendingIntent,
+            )
+            .addAction(
+                playPauseIcon,
+                playPauseLabel,
+                playPausePendingIntent,
+            )
+            .addAction(
+                android.R.drawable.ic_media_next,
+                context.getString(R.string.notif_action_next),
+                nextPendingIntent,
             )
 
         if (albumArt != null) {
@@ -194,6 +211,22 @@ object LyricsNotificationHelper {
         }
 
         return builder.build()
+    }
+
+    private fun createServiceActionPendingIntent(
+        context: Context,
+        action: String,
+        requestCode: Int,
+    ): PendingIntent {
+        val intent = Intent(context, LyricsForegroundService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     fun buildMinimalStandbyNotification(

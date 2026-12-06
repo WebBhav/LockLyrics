@@ -3,10 +3,14 @@ package com.example.domain.sync
 import android.os.SystemClock
 import com.example.data.lyrics.LyricsRepository
 import com.example.data.lyrics.LyricsResult
+import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.media.NowPlayingRepository
 import com.example.data.model.NowPlaying
 import com.example.data.settings.SettingsRepository
 import com.example.domain.lyrics.LyricLine
+import com.example.domain.lyrics.LyricSanitizer
+import com.example.domain.lyrics.PunctuationMode
+import com.example.domain.lyrics.TitleCleaner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -17,12 +21,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 
 data class SyncState(
     val nowPlaying: NowPlaying = NowPlaying.Empty,
+    val songKey: String = "",
     val lyricsResult: LyricsResult = LyricsResult.Idle,
     val lines: List<LyricLine> = emptyList(),
     val plainLines: List<String> = emptyList(),
@@ -48,13 +54,17 @@ private data class TrackKey(
     val artist: String,
     val album: String,
     val durationMs: Long,
-)
+) {
+    val songKey: String
+        get() = TitleCleaner.buildSongKey(title, artist, durationMs)
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SyncEngine(
     nowPlayingRepository: NowPlayingRepository,
     private val lyricsRepository: LyricsRepository,
     settingsRepository: SettingsRepository,
+    private val songOffsetRepository: SongOffsetRepository? = null,
     scope: CoroutineScope,
     private val elapsedRealtimeProvider: () -> Long = SystemClock::elapsedRealtime,
     private val tickIntervalMs: Long = DEFAULT_TICK_INTERVAL_MS,
@@ -95,34 +105,62 @@ class SyncEngine(
             }
         }
 
-    private val offsetFlow = settingsRepository.settings
-        .map { it.offsetMs }
+    private val legacyGlobalOffsetFlow = settingsRepository.settings
+        .map { it.legacyGlobalOffsetMs }
+        .distinctUntilChanged()
+
+    private val punctuationModeFlow = settingsRepository.settings
+        .map { it.punctuationMode }
+        .distinctUntilChanged()
+
+    private val songKeyFlow = trackKeyFlow
+        .map { it.songKey }
+        .distinctUntilChanged()
+
+    private val perSongOffsetFlow = songKeyFlow
+        .flatMapLatest { songKey ->
+            when {
+                songKey.isBlank() -> flowOf(0)
+                songOffsetRepository != null -> songOffsetRepository.observeOffsetMs(
+                    songKey = songKey,
+                    defaultFallbackFlow = legacyGlobalOffsetFlow,
+                )
+                else -> legacyGlobalOffsetFlow
+            }
+        }
         .distinctUntilChanged()
 
     private data class SyncInputs(
         val nowPlaying: NowPlaying,
+        val songKey: String,
         val lyricsResult: LyricsResult,
         val offsetMs: Int,
+        val punctuationMode: PunctuationMode,
     )
 
     val syncState: StateFlow<SyncState> = combine(
         nowPlayingRepository.nowPlaying,
+        songKeyFlow,
         lyricsFlow,
-        offsetFlow,
-    ) { nowPlaying, lyricsResult, offsetMs ->
-        SyncInputs(nowPlaying, lyricsResult, offsetMs)
+        perSongOffsetFlow,
+        punctuationModeFlow,
+    ) { nowPlaying, songKey, lyricsResult, offsetMs, punctuationMode ->
+        SyncInputs(nowPlaying, songKey, lyricsResult, offsetMs, punctuationMode)
     }
         .flatMapLatest { inputs ->
-            val syncedLines = (inputs.lyricsResult as? LyricsResult.Synced)?.lines.orEmpty()
-            val plainLines = (inputs.lyricsResult as? LyricsResult.Plain)?.lines.orEmpty()
+            // Single-point lyric sanitization: cache retains raw lyrics, while word timing,
+            // full-lines view, in-app preview, and notifications all consume these cleaned lines.
+            val sanitizedResult = sanitizeLyricsResult(inputs.lyricsResult, inputs.punctuationMode)
+            val syncedLines = (sanitizedResult as? LyricsResult.Synced)?.lines.orEmpty()
+            val plainLines = (sanitizedResult as? LyricsResult.Plain)?.lines.orEmpty()
 
             flow {
-                emit(computeState(inputs, syncedLines, plainLines, elapsedRealtimeProvider()))
+                emit(computeState(inputs, sanitizedResult, syncedLines, plainLines, elapsedRealtimeProvider()))
 
                 // Tick continuously at ~100ms only while actively playing a track
                 while (inputs.nowPlaying.isPlaying && inputs.nowPlaying.hasTrack) {
                     delay(tickIntervalMs)
-                    emit(computeState(inputs, syncedLines, plainLines, elapsedRealtimeProvider()))
+                    emit(computeState(inputs, sanitizedResult, syncedLines, plainLines, elapsedRealtimeProvider()))
                 }
             }
         }
@@ -139,6 +177,7 @@ class SyncEngine(
 
     private fun computeState(
         inputs: SyncInputs,
+        sanitizedResult: LyricsResult,
         syncedLines: List<LyricLine>,
         plainLines: List<String>,
         nowElapsedRealtime: Long,
@@ -156,7 +195,8 @@ class SyncEngine(
 
         return SyncState(
             nowPlaying = inputs.nowPlaying,
-            lyricsResult = inputs.lyricsResult,
+            songKey = inputs.songKey,
+            lyricsResult = sanitizedResult,
             lines = syncedLines,
             plainLines = plainLines,
             currentIndex = index,
@@ -167,6 +207,30 @@ class SyncEngine(
 
     companion object {
         const val DEFAULT_TICK_INTERVAL_MS = 100L
+
+        internal fun sanitizeLyricsResult(
+            result: LyricsResult,
+            mode: PunctuationMode,
+        ): LyricsResult {
+            return when (result) {
+                is LyricsResult.Synced -> {
+                    val cleanedLines = result.lines.mapNotNull { line ->
+                        val cleaned = LyricSanitizer.clean(line.text, mode)
+                        if (cleaned.isNullOrBlank()) null else line.copy(text = cleaned)
+                    }
+                    result.copy(lines = cleanedLines)
+                }
+
+                is LyricsResult.Plain -> {
+                    val cleanedLines = result.lines.mapNotNull { line ->
+                        LyricSanitizer.clean(line, mode)?.takeIf { it.isNotBlank() }
+                    }
+                    result.copy(lines = cleanedLines)
+                }
+
+                else -> result
+            }
+        }
 
         /**
          * Estimates playback position as:

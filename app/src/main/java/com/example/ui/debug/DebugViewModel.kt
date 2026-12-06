@@ -6,12 +6,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.lyrics.LyricsRepository
 import com.example.data.lyrics.LyricsResult
+import com.example.data.lyrics.SongOffsetRepository
+import com.example.data.media.ControlsRepository
 import com.example.data.media.NowPlayingRepository
+import com.example.data.media.PlaybackCapabilities
 import com.example.data.model.NowPlaying
 import com.example.data.settings.AppSettings
 import com.example.data.settings.SettingsRepository
 import com.example.domain.lyrics.CleanedTrackMetadata
 import com.example.domain.lyrics.TitleCleaner
+import com.example.domain.sync.LyricLineNavigator
 import com.example.domain.sync.SyncEngine
 import com.example.domain.sync.SyncState
 import com.example.service.LyricsForegroundService
@@ -34,13 +38,16 @@ data class DebugUiState(
     val cleanedMetadata: CleanedTrackMetadata? = null,
     val lyricsResult: LyricsResult = LyricsResult.Idle,
     val syncState: SyncState = SyncState(),
+    val capabilities: PlaybackCapabilities = PlaybackCapabilities(),
     val cachedLyricsCount: Int = 0,
 )
 
 class DebugViewModel(
     private val nowPlayingRepository: NowPlayingRepository,
+    private val controlsRepository: ControlsRepository,
     private val settingsRepository: SettingsRepository,
     private val lyricsRepository: LyricsRepository,
+    private val songOffsetRepository: SongOffsetRepository,
     private val syncEngine: SyncEngine,
 ) : ViewModel() {
 
@@ -49,7 +56,16 @@ class DebugViewModel(
     private val serviceStatusFlow = combine(
         nowPlayingRepository.isListenerConnected,
         nowPlayingRepository.isForegroundServiceRunning,
-    ) { connected, running -> connected to running }
+        controlsRepository.capabilities,
+    ) { connected, running, caps ->
+        ServiceBundle(connected, running, caps)
+    }
+
+    private data class ServiceBundle(
+        val isConnected: Boolean,
+        val isServiceRunning: Boolean,
+        val capabilities: PlaybackCapabilities,
+    )
 
     val uiState: StateFlow<DebugUiState> = combine(
         _permissions,
@@ -57,12 +73,12 @@ class DebugViewModel(
         syncEngine.syncState,
         settingsRepository.settings,
         lyricsRepository.cachedCount,
-    ) { permissions, (isConnected, isServiceRunning), syncState, settings, cachedCount ->
+    ) { permissions, service, syncState, settings, cachedCount ->
         val track = syncState.nowPlaying
         DebugUiState(
             permissions = permissions,
-            isListenerConnected = isConnected,
-            isForegroundServiceRunning = isServiceRunning,
+            isListenerConnected = service.isConnected,
+            isForegroundServiceRunning = service.isServiceRunning,
             nowPlaying = track,
             livePositionMs = syncState.estimatedPositionMs,
             settings = settings,
@@ -73,6 +89,7 @@ class DebugViewModel(
             },
             lyricsResult = syncState.lyricsResult,
             syncState = syncState,
+            capabilities = service.capabilities,
             cachedLyricsCount = cachedCount,
         )
     }.stateIn(
@@ -86,9 +103,81 @@ class DebugViewModel(
         PermissionHelper.requestListenerRebindIfGranted(context)
     }
 
-    fun setOffsetMs(offsetMs: Int) {
+    fun setCurrentSongOffsetMs(offsetMs: Int) {
+        val songKey = syncEngine.syncState.value.songKey
+        if (songKey.isBlank()) return
         viewModelScope.launch {
-            settingsRepository.setOffsetMs(offsetMs)
+            songOffsetRepository.setOffsetMs(songKey, offsetMs)
+        }
+    }
+
+    fun adjustCurrentSongOffsetMs(deltaMs: Int) {
+        val state = syncEngine.syncState.value
+        if (state.songKey.isBlank()) return
+        viewModelScope.launch {
+            songOffsetRepository.setOffsetMs(state.songKey, state.offsetMs + deltaMs)
+        }
+    }
+
+    fun resetCurrentSongOffsetMs() {
+        val songKey = syncEngine.syncState.value.songKey
+        if (songKey.isBlank()) return
+        viewModelScope.launch {
+            songOffsetRepository.resetOffsetMs(songKey)
+        }
+    }
+
+    fun togglePlayPause() {
+        controlsRepository.togglePlayPause(syncEngine.syncState.value.nowPlaying.isPlaying)
+    }
+
+    fun skipToPrevious() {
+        controlsRepository.skipToPrevious()
+    }
+
+    fun skipToNext() {
+        controlsRepository.skipToNext()
+    }
+
+    fun seekBackward10s() {
+        val state = syncEngine.syncState.value
+        controlsRepository.seekBy(
+            deltaMs = -10_000L,
+            currentPositionMs = state.estimatedPositionMs,
+            durationMs = state.nowPlaying.durationMs,
+        )
+    }
+
+    fun seekForward10s() {
+        val state = syncEngine.syncState.value
+        controlsRepository.seekBy(
+            deltaMs = 10_000L,
+            currentPositionMs = state.estimatedPositionMs,
+            durationMs = state.nowPlaying.durationMs,
+        )
+    }
+
+    fun seekToPreviousLyricLine() {
+        val state = syncEngine.syncState.value
+        val target = LyricLineNavigator.previousLineSeekTargetMs(
+            lines = state.lines,
+            currentIndex = state.currentIndex,
+            songOffsetMs = state.offsetMs,
+        )
+        if (target != null) {
+            controlsRepository.seekTo(target)
+        }
+    }
+
+    fun seekToNextLyricLine() {
+        val state = syncEngine.syncState.value
+        val target = LyricLineNavigator.nextLineSeekTargetMs(
+            lines = state.lines,
+            currentIndex = state.currentIndex,
+            songOffsetMs = state.offsetMs,
+        )
+        if (target != null) {
+            controlsRepository.seekTo(target)
         }
     }
 
@@ -130,16 +219,20 @@ class DebugViewModel(
     companion object {
         fun factory(
             nowPlayingRepository: NowPlayingRepository,
+            controlsRepository: ControlsRepository,
             settingsRepository: SettingsRepository,
             lyricsRepository: LyricsRepository,
+            songOffsetRepository: SongOffsetRepository,
             syncEngine: SyncEngine,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return DebugViewModel(
                     nowPlayingRepository = nowPlayingRepository,
+                    controlsRepository = controlsRepository,
                     settingsRepository = settingsRepository,
                     lyricsRepository = lyricsRepository,
+                    songOffsetRepository = songOffsetRepository,
                     syncEngine = syncEngine,
                 ) as T
             }

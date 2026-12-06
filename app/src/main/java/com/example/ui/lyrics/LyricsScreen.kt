@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,20 +37,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Piano
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.lyrics.LyricsResult
+import com.example.data.media.PlaybackCapabilities
+import com.example.data.settings.AppSettings
 import com.example.domain.lyrics.LyricLine
 import com.example.domain.sync.SyncState
 import com.example.ui.theme.ElectricCyan
@@ -89,24 +88,58 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private const val FULL_LINES_OVERLAY_AUTO_HIDE_MS = 4_000L
+
 @Composable
 fun LyricsScreen(
     syncState: SyncState,
     fontSizeSp: Float,
-    onOffsetChange: (Int) -> Unit,
+    capabilities: PlaybackCapabilities,
+    controlActions: LyricsControlActions,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    onClose: (() -> Unit)? = null,
+    edgeGlowEnabled: Boolean = true,
+    cornerRadiusDp: Float = AppSettings.DEFAULT_CORNER_RADIUS_DP,
+    tapToRevealControls: Boolean = false,
     applySafeDrawingInsets: Boolean = true,
 ) {
     val nowPlaying = syncState.nowPlaying
+    val paletteColors = rememberAlbumPaletteColors(nowPlaying.albumArt)
+
+    var controlsVisible by remember { mutableStateOf(false) }
+    var interactionNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(controlsVisible, interactionNonce, tapToRevealControls) {
+        if (!tapToRevealControls || !controlsVisible) return@LaunchedEffect
+        delay(FULL_LINES_OVERLAY_AUTO_HIDE_MS)
+        controlsVisible = false
+    }
+
+    val tapInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .then(
+                if (tapToRevealControls) {
+                    Modifier.clickable(
+                        interactionSource = tapInteraction,
+                        indication = null,
+                        onClick = {
+                            controlsVisible = !controlsVisible
+                            if (controlsVisible) interactionNonce++
+                        },
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .testTag("lyrics_screen_root"),
     ) {
-        BlurredAlbumBackdrop(albumArt = nowPlaying.albumArt)
+        KineticPaletteBackdrop(
+            albumArt = nowPlaying.albumArt,
+            paletteColors = paletteColors,
+        )
 
         Column(
             modifier = Modifier
@@ -120,14 +153,15 @@ fun LyricsScreen(
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            LyricsTopHeader(
-                syncState = syncState,
-                onClose = onClose,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-            )
+            if (!tapToRevealControls) {
+                LyricsTopHeader(
+                    syncState = syncState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -190,25 +224,45 @@ fun LyricsScreen(
                 }
             }
 
-            if (syncState.isSynced) {
-                QuickOffsetBar(
-                    offsetMs = syncState.offsetMs,
-                    onAdjust = { delta ->
-                        onOffsetChange((syncState.offsetMs + delta).coerceIn(-2000, 2000))
-                    },
-                    onReset = { onOffsetChange(0) },
+            if (!tapToRevealControls && nowPlaying.hasTrack) {
+                LyricsControlsDock(
+                    syncState = syncState,
+                    capabilities = capabilities,
+                    actions = controlActions,
                     modifier = Modifier
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .fillMaxWidth()
+                        .widthIn(max = 560.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
         }
+
+        if (tapToRevealControls) {
+            LyricsControlOverlay(
+                visible = controlsVisible,
+                syncState = syncState,
+                capabilities = capabilities,
+                actions = controlActions,
+                onDismiss = { controlsVisible = false },
+                onUserInteraction = { interactionNonce++ },
+                applySafeDrawingInsets = applySafeDrawingInsets,
+            )
+        }
+
+        // Top layer: Full-screen physical-edge glow outside all padding and windowInsetsPadding
+        EdgeFlashOverlay(
+            enabled = edgeGlowEnabled,
+            isPlaying = nowPlaying.isPlaying,
+            lineTriggerKey = syncState.currentIndex,
+            cornerRadiusDp = cornerRadiusDp,
+            tintColor = paletteColors.tintWhite,
+        )
     }
 }
 
 @Composable
 private fun LyricsTopHeader(
     syncState: SyncState,
-    onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val nowPlaying = syncState.nowPlaying
@@ -271,23 +325,6 @@ private fun LyricsTopHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-
-            if (onClose != null) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .testTag("lyrics_close_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.cd_close_lyrics),
-                        tint = Color.White,
-                    )
-                }
             }
         }
 
@@ -535,76 +572,6 @@ private fun PlainLyricsList(
                     textAlign = TextAlign.Center,
                     color = Color.White.copy(alpha = 0.92f),
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickOffsetBar(
-    offsetMs: Int,
-    onAdjust: (Int) -> Unit,
-    onReset: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.testTag("quick_offset_bar"),
-        shape = RoundedCornerShape(999.dp),
-        color = Color(0xAA0E131D),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconButton(
-                onClick = { onAdjust(-100) },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("offset_minus_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Remove,
-                    contentDescription = stringResource(R.string.cd_offset_minus),
-                    tint = Color.White,
-                )
-            }
-
-            val formattedOffset = if (offsetMs > 0) "+${offsetMs} ms" else "${offsetMs} ms"
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onReset)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag("offset_reset_pill"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    tint = ElectricCyan,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = stringResource(R.string.offset_pill_label, formattedOffset),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                )
-            }
-
-            IconButton(
-                onClick = { onAdjust(100) },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("offset_plus_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.cd_offset_plus),
-                    tint = Color.White,
                 )
             }
         }

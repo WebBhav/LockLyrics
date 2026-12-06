@@ -8,10 +8,14 @@ data class LyricLine(
 object LrcParser {
 
     // Matches [mm:ss], [mm:ss.x], [mm:ss.xx], [mm:ss.xxx], or [mm:ss:xx]
-    private val timestampRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val timestampRegex: Regex? by lazy {
+        runCatching { Regex("""\[(\d{1,3}):(\d{2})(?:[\.:](\d{1,3}))?\]""") }.getOrNull()
+    }
 
     // Matches [offset:+500] or [offset:-250]
-    private val offsetTagRegex = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
+    private val offsetTagRegex: Regex? by lazy {
+        runCatching { Regex("""^\[offset:\s*([\+\-]?\d+)\s*\]$""", RegexOption.IGNORE_CASE) }.getOrNull()
+    }
 
     /**
      * Parses an LRC string into a time-sorted list of [LyricLine] entries.
@@ -20,6 +24,8 @@ object LrcParser {
      */
     fun parse(lrcContent: String): List<LyricLine> {
         if (lrcContent.isBlank()) return emptyList()
+        val tsRegex = timestampRegex ?: return emptyList()
+        val offRegex = offsetTagRegex
 
         val rawEntries = mutableListOf<LyricLine>()
         var globalOffsetMs = 0L
@@ -28,16 +34,16 @@ object LrcParser {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) return@forEach
 
-            val offsetMatch = offsetTagRegex.matchEntire(trimmed)
+            val offsetMatch = offRegex?.matchEntire(trimmed)
             if (offsetMatch != null) {
                 globalOffsetMs = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
                 return@forEach
             }
 
-            val matches = timestampRegex.findAll(trimmed).toList()
+            val matches = tsRegex.findAll(trimmed).toList()
             if (matches.isEmpty()) return@forEach
 
-            val lyricText = timestampRegex.replace(trimmed, "").trim()
+            val lyricText = tsRegex.replace(trimmed, "").trim()
             if (lyricText.isEmpty()) return@forEach
 
             for (match in matches) {

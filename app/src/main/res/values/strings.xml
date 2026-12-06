@@ -12,6 +12,10 @@
     <string name="notif_channel_fullscreen_name">Lock-Screen Lyrics Launch</string>
     <string name="notif_channel_fullscreen_desc">Displays full-screen time-synced lyrics over the lock screen when music plays.</string>
     <string name="notif_action_stop">Stop</string>
+    <string name="notif_action_previous">Previous</string>
+    <string name="notif_action_play">Play</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_next">Next</string>
     <string name="notif_minimal_title">LockLyrics Active</string>
     <string name="notif_minimal_text">Tap to open full-screen lyrics</string>
     <string name="notif_fullscreen_tap_hint">Tap to open full-screen synced lyrics</string>
@@ -27,20 +31,38 @@
     <string name="nav_dashboard">Dashboard</string>
     <string name="nav_settings">Settings</string>
 
-    <string name="settings_subtitle">Customize lock-screen display modes, lyric typography, timing, and allowed music players.</string>
+    <string name="settings_subtitle">Customize lock-screen display modes, visual effects, per-song timing, and allowed music players.</string>
     <string name="settings_section_lockscreen">Lock-Screen Display</string>
     <string name="settings_mode_fullscreen_title">Full-Screen Lock-Screen Lyrics</string>
     <string name="settings_mode_fullscreen_desc">Show centered live lyrics over the lock screen without unlocking and keep the display awake while playing.</string>
     <string name="settings_fsi_warning">Allow Full-Screen Intent on Android 14+ so lyrics open automatically over the lock screen.</string>
     <string name="action_preview_lockscreen">Preview Lock-Screen View</string>
+    <string name="settings_lyrics_style">Lyrics style</string>
+    <string name="lyrics_style_word_by_word">Word by word</string>
+    <string name="lyrics_style_full_lines">Full lines</string>
+    <string name="settings_punctuation_mode">Punctuation</string>
+    <string name="punctuation_minimal">Minimal</string>
+    <string name="punctuation_none">None</string>
+    <string name="punctuation_original">Original</string>
+    <string name="punctuation_desc_minimal">Removes tags, brackets, periods, emojis and symbols; keeps commas, ? and !.</string>
+    <string name="punctuation_desc_none">Removes all punctuation, brackets, tags, emojis and symbols.</string>
+    <string name="punctuation_desc_original">Shows the original lyric text without modification.</string>
+    <string name="settings_edge_glow">Edge glow</string>
+    <string name="edge_glow_on">On</string>
+    <string name="edge_glow_off">Off</string>
+    <string name="settings_edge_glow_desc">Soft glowing arc travelling around the screen border. Turns off automatically in Battery Saver.</string>
+    <string name="settings_edge_glow_battery_saver_note">Battery Saver is active — Edge glow is automatically turned off.</string>
+    <string name="settings_corner_radius">Edge Glow Corner Radius</string>
+    <string name="settings_corner_radius_desc">Match your display\'s physical corner curve for the glowing border arc.</string>
+    <string name="cd_open_settings">Open LockLyrics settings</string>
     <string name="settings_mode_notification_title">Ongoing Lock-Screen Notification</string>
-    <string name="settings_mode_notification_desc">Display current &amp; next lyric lines on a public lock-screen notification.</string>
+    <string name="settings_mode_notification_desc">Display current &amp; next lyric lines with media controls on a public lock-screen notification.</string>
 
     <string name="settings_section_appearance">Appearance &amp; Typography</string>
     <string name="theme_system">System</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_light">Light</string>
-    <string name="settings_font_size">Lyric Font Size</string>
+    <string name="settings_font_size">Full-Lines Font Size</string>
     <string name="settings_font_preview_sample">Dancing through the midnight rain</string>
 
     <string name="settings_section_allowlist">Music App Allowlist</string>
@@ -66,12 +88,25 @@
     <string name="action_resume_sync">Back to Live</string>
     <string name="action_open_live_lyrics">Open Live Lyrics</string>
     <string name="offset_pill_label">Sync %1$s</string>
-    <string name="section_sync_offset">Lyric Timing Offset</string>
-    <string name="sync_offset_subtitle">Shift lyrics earlier (+) or later (−) between −2000 ms and +2000 ms.</string>
+    <string name="section_sync_offset">Song Timing Offset</string>
+    <string name="sync_offset_subtitle">Saved per song. Shift lyrics earlier (+) or later (−) from −5000 ms to +5000 ms in 50 ms steps.</string>
+    <string name="sync_offset_active_track">Adjusting: %1$s</string>
+    <string name="sync_offset_no_track">Play a song to adjust and save its per-song timing offset.</string>
     <string name="action_reset">Reset</string>
     <string name="cd_close_lyrics">Close lyrics view</string>
-    <string name="cd_offset_minus">Delay lyrics by 100 milliseconds</string>
-    <string name="cd_offset_plus">Advance lyrics by 100 milliseconds</string>
+    <string name="cd_offset_minus_50">Delay lyrics by 50 milliseconds</string>
+    <string name="cd_offset_plus_50">Advance lyrics by 50 milliseconds</string>
+    <string name="cd_offset_reset">Reset song offset to 0 milliseconds</string>
+    <string name="cd_previous_track">Previous track</string>
+    <string name="cd_next_track">Next track</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_seek_back_10s">Seek backward 10 seconds</string>
+    <string name="cd_seek_forward_10s">Seek forward 10 seconds</string>
+    <string name="control_prev_line">Prev line</string>
+    <string name="control_next_line">Next line</string>
+    <string name="control_song_offset_label">Song timing</string>
+    <string name="control_seek_unsupported_note">This player does not support seeking</string>
 
     <string name="section_lyrics_diagnostics">Lyrics Lookup &amp; Cache</string>
     <string name="lyrics_status_idle">Waiting for a track…</string>
@@ -131,4 +166,10 @@
     <string name="cd_refresh_status">Refresh permission and listener status</string>
     <string name="cd_permission_status">Permission status indicator</string>
     <string name="cd_oem_tip">Background reliability information</string>
+    <string name="crash_report_title">Last Crash Stack Trace</string>
+    <string name="crash_report_subtitle">Saved automatically from the previous crash.</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_copied">Copied</string>
+    <string name="action_clear">Clear</string>
+    <string name="cd_crash_report">Previous crash stack trace</string>
 </resources>

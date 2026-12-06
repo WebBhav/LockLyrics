@@ -11,38 +11,67 @@ data class CleanedTrackMetadata(
 
 object TitleCleaner {
 
-    private val bracketedNoiseRegex = Regex(
-        pattern = """[\(\[\{]\s*(?:official(?:\s+(?:music|lyric|lyrics|audio|hd|4k|visualizer))?\s*(?:video|audio|visualizer|mv)?|lyrics?(?:\s+video)?|audio|hd|4k|hq|visualizer|music\s+video|mv|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|deluxe(?:\s+edition)?|explicit|clean|radio\s+edit|single\s+version|album\s+version|original\s+mix|bonus\s+track|live(?:\s+at\s+[^\)\]\}]*)?)\s*[\)\]\}]""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val bracketedNoiseRegex: Regex? by lazy {
+        runCatching {
+            Regex(
+                pattern = """[\(\[\{]\s*(?:official(?:\s+(?:music|lyric|lyrics|audio|hd|4k|visualizer))?\s*(?:video|audio|visualizer|mv)?|lyrics?(?:\s+video)?|audio|hd|4k|hq|visualizer|music\s+video|mv|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|deluxe(?:\s+edition)?|explicit|clean|radio\s+edit|single\s+version|album\s+version|original\s+mix|bonus\s+track|live(?:\s+at\s+[^\)\]\}]*)?)\s*[\)\]\}]""",
+                option = RegexOption.IGNORE_CASE,
+            )
+        }.getOrNull()
+    }
 
-    private val bracketedFeatRegex = Regex(
-        pattern = """[\(\[\{]\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]\}]*[\)\]\}]""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val bracketedFeatRegex: Regex? by lazy {
+        runCatching {
+            Regex(
+                pattern = """[\(\[\{]\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]\}]*[\)\]\}]""",
+                option = RegexOption.IGNORE_CASE,
+            )
+        }.getOrNull()
+    }
 
-    private val trailingFeatRegex = Regex(
-        pattern = """(?:\s+[-–—|]?\s*|\s+)(?:feat\.?|ft\.?|featuring)\s+.+$""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val trailingFeatRegex: Regex? by lazy {
+        runCatching {
+            Regex(
+                pattern = """(?:\s+[\-–—\|]?\s*|\s+)(?:feat\.?|ft\.?|featuring)\s+.+$""",
+                option = RegexOption.IGNORE_CASE,
+            )
+        }.getOrNull()
+    }
 
-    private val trailingDashNoiseRegex = Regex(
-        pattern = """\s+[-–—|]\s*(?:official(?:\s+(?:music|lyric|lyrics|audio))?\s*(?:video|audio)?|lyrics?(?:\s+video)?|audio|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|live(?:\s+at\s+.+)?|topic)$""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val trailingDashNoiseRegex: Regex? by lazy {
+        runCatching {
+            Regex(
+                pattern = """\s+[\-–—\|]\s*(?:official(?:\s+(?:music|lyric|lyrics|audio))?\s*(?:video|audio)?|lyrics?(?:\s+video)?|audio|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|live(?:\s+at\s+.+)?|topic)$""",
+                option = RegexOption.IGNORE_CASE,
+            )
+        }.getOrNull()
+    }
 
-    private val topicSuffixRegex = Regex(
-        pattern = """\s*[-–—]\s*Topic$""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val topicSuffixRegex: Regex? by lazy {
+        runCatching {
+            Regex(
+                pattern = """\s*[\-–—]\s*Topic$""",
+                option = RegexOption.IGNORE_CASE,
+            )
+        }.getOrNull()
+    }
 
-    private val vevoSuffixRegex = Regex(
-        pattern = """VEVO$""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val vevoSuffixRegex: Regex? by lazy {
+        runCatching {
+            Regex(
+                pattern = """VEVO$""",
+                option = RegexOption.IGNORE_CASE,
+            )
+        }.getOrNull()
+    }
 
-    private val multiSpaceRegex = Regex("""\s+""")
-    private val nonAlnumRegex = Regex("""[^a-z0-9\s]""")
+    private val multiSpaceRegex: Regex? by lazy {
+        runCatching { Regex("""\s+""") }.getOrNull()
+    }
+
+    private val nonAlnumRegex: Regex? by lazy {
+        runCatching { Regex("""[^a-z0-9\s]""") }.getOrNull()
+    }
 
     fun cleanTitle(rawTitle: String): String {
         var result = rawTitle.trim()
@@ -53,11 +82,11 @@ object TitleCleaner {
         do {
             previous = result
             result = result
-                .replace(bracketedFeatRegex, " ")
-                .replace(bracketedNoiseRegex, " ")
-                .replace(trailingFeatRegex, "")
-                .replace(trailingDashNoiseRegex, "")
-                .replace(multiSpaceRegex, " ")
+                .replaceSafe(bracketedFeatRegex, " ")
+                .replaceSafe(bracketedNoiseRegex, " ")
+                .replaceSafe(trailingFeatRegex, "")
+                .replaceSafe(trailingDashNoiseRegex, "")
+                .replaceSafe(multiSpaceRegex, " ")
                 .trim()
                 .trimEnd('-', '–', '—', '|', ':')
                 .trim()
@@ -71,11 +100,11 @@ object TitleCleaner {
         if (result.isEmpty()) return ""
 
         result = result
-            .replace(topicSuffixRegex, "")
-            .replace(vevoSuffixRegex, "")
-            .replace(bracketedFeatRegex, " ")
-            .replace(trailingFeatRegex, "")
-            .replace(multiSpaceRegex, " ")
+            .replaceSafe(topicSuffixRegex, "")
+            .replaceSafe(vevoSuffixRegex, "")
+            .replaceSafe(bracketedFeatRegex, " ")
+            .replaceSafe(trailingFeatRegex, "")
+            .replaceSafe(multiSpaceRegex, " ")
             .trim()
             .trimEnd('-', '–', '—', '|', ',')
             .trim()
@@ -88,9 +117,9 @@ object TitleCleaner {
         if (result.isEmpty()) return ""
 
         result = result
-            .replace(bracketedNoiseRegex, " ")
-            .replace(trailingDashNoiseRegex, "")
-            .replace(multiSpaceRegex, " ")
+            .replaceSafe(bracketedNoiseRegex, " ")
+            .replaceSafe(trailingDashNoiseRegex, "")
+            .replaceSafe(multiSpaceRegex, " ")
             .trim()
 
         return result
@@ -106,11 +135,13 @@ object TitleCleaner {
 
     fun normalizeForKey(value: String): String {
         val decomposed = Normalizer.normalize(value.trim(), Normalizer.Form.NFD)
-        val withoutDiacritics = decomposed.replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+        val withoutDiacritics = decomposed.filter { ch ->
+            Character.getType(ch) != Character.NON_SPACING_MARK.toInt()
+        }
         return withoutDiacritics
             .lowercase(Locale.US)
-            .replace(nonAlnumRegex, " ")
-            .replace(multiSpaceRegex, " ")
+            .replaceSafe(nonAlnumRegex, " ")
+            .replaceSafe(multiSpaceRegex, " ")
             .trim()
     }
 
@@ -119,5 +150,14 @@ object TitleCleaner {
         val normArtist = normalizeForKey(cleanArtist(artist))
         val safeDuration = durationSec.coerceAtLeast(0)
         return "$normTitle|$normArtist|$safeDuration"
+    }
+
+    fun buildSongKey(title: String, artist: String, durationMs: Long): String {
+        val durationSec = if (durationMs > 0L) kotlin.math.round(durationMs / 1000.0).toInt() else 0
+        return buildCacheKey(title = title, artist = artist, durationSec = durationSec)
+    }
+
+    private fun String.replaceSafe(regex: Regex?, replacement: String): String {
+        return if (regex != null) replace(regex, replacement) else this
     }
 }

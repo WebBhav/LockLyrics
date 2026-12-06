@@ -1,14 +1,18 @@
 package com.example.ui.settings
 
 import android.content.Context
+import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.lyrics.LyricsRepository
+import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.media.NowPlayingRepository
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsStyle
 import com.example.data.settings.SettingsRepository
 import com.example.data.settings.ThemeMode
+import com.example.domain.lyrics.PunctuationMode
 import com.example.domain.sync.SyncEngine
 import com.example.service.LyricsForegroundService
 import com.example.util.PermissionHelper
@@ -28,7 +32,14 @@ data class SettingsUiState(
     val searchQuery: String = "",
     val showAllInstalledApps: Boolean = false,
     val cachedLyricsCount: Int = 0,
+    val isBatterySaverOn: Boolean = false,
+    val activeSongKey: String = "",
+    val activeSongLabel: String = "",
+    val activeSongOffsetMs: Int = 0,
 ) {
+    val isEdgeGlowActive: Boolean
+        get() = settings.isEdgeGlowActive(isBatterySaverOn)
+
     val visibleApps: List<AppEntry>
         get() {
             val query = searchQuery.trim().lowercase()
@@ -52,6 +63,7 @@ class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val nowPlayingRepository: NowPlayingRepository,
     private val lyricsRepository: LyricsRepository,
+    private val songOffsetRepository: SongOffsetRepository,
     private val syncEngine: SyncEngine,
 ) : ViewModel() {
 
@@ -60,6 +72,7 @@ class SettingsViewModel(
     private val _isLoadingApps = MutableStateFlow(true)
     private val _searchQuery = MutableStateFlow("")
     private val _showAllApps = MutableStateFlow(false)
+    private val _isBatterySaverOn = MutableStateFlow(false)
 
     private val filterInputs = combine(
         _installedApps,
@@ -70,6 +83,14 @@ class SettingsViewModel(
         FilterBundle(apps, loading, query, showAll)
     }
 
+    private val systemInputs = combine(
+        _permissions,
+        _isBatterySaverOn,
+        lyricsRepository.cachedCount,
+    ) { permissions, batterySaver, cachedCount ->
+        SystemBundle(permissions, batterySaver, cachedCount)
+    }
+
     private data class FilterBundle(
         val apps: List<AppEntry>,
         val isLoading: Boolean,
@@ -77,20 +98,34 @@ class SettingsViewModel(
         val showAll: Boolean,
     )
 
+    private data class SystemBundle(
+        val permissions: PermissionSnapshot,
+        val isBatterySaverOn: Boolean,
+        val cachedCount: Int,
+    )
+
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settings,
-        _permissions,
+        systemInputs,
         filterInputs,
-        lyricsRepository.cachedCount,
-    ) { settings, permissions, filters, cachedCount ->
+        syncEngine.syncState,
+    ) { settings, sys, filters, syncState ->
+        val track = syncState.nowPlaying
+        val trackLabel = listOf(track.title, track.artist)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
         SettingsUiState(
             settings = settings,
-            permissions = permissions,
+            permissions = sys.permissions,
             installedApps = filters.apps,
             isLoadingApps = filters.isLoading,
             searchQuery = filters.searchQuery,
             showAllInstalledApps = filters.showAll,
-            cachedLyricsCount = cachedCount,
+            cachedLyricsCount = sys.cachedCount,
+            isBatterySaverOn = sys.isBatterySaverOn,
+            activeSongKey = syncState.songKey,
+            activeSongLabel = trackLabel,
+            activeSongOffsetMs = syncState.offsetMs,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -100,6 +135,9 @@ class SettingsViewModel(
 
     fun refreshPermissionsAndApps(context: Context) {
         _permissions.value = PermissionHelper.checkAll(context)
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        _isBatterySaverOn.value = powerManager?.isPowerSaveMode == true
+
         viewModelScope.launch {
             _isLoadingApps.value = _installedApps.value.isEmpty()
             val detected = nowPlayingRepository.detectedMediaPackages.value
@@ -135,9 +173,19 @@ class SettingsViewModel(
         }
     }
 
-    fun setOffsetMs(offsetMs: Int) {
+    fun setCurrentSongOffsetMs(offsetMs: Int) {
+        val songKey = uiState.value.activeSongKey
+        if (songKey.isBlank()) return
         viewModelScope.launch {
-            settingsRepository.setOffsetMs(offsetMs)
+            songOffsetRepository.setOffsetMs(songKey, offsetMs)
+        }
+    }
+
+    fun resetCurrentSongOffsetMs() {
+        val songKey = uiState.value.activeSongKey
+        if (songKey.isBlank()) return
+        viewModelScope.launch {
+            songOffsetRepository.resetOffsetMs(songKey)
         }
     }
 
@@ -150,6 +198,30 @@ class SettingsViewModel(
     fun setThemeMode(themeMode: ThemeMode) {
         viewModelScope.launch {
             settingsRepository.setThemeMode(themeMode)
+        }
+    }
+
+    fun setLyricsStyle(lyricsStyle: LyricsStyle) {
+        viewModelScope.launch {
+            settingsRepository.setLyricsStyle(lyricsStyle)
+        }
+    }
+
+    fun setPunctuationMode(mode: PunctuationMode) {
+        viewModelScope.launch {
+            settingsRepository.setPunctuationMode(mode)
+        }
+    }
+
+    fun setEdgeGlowEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEdgeGlowEnabled(enabled)
+        }
+    }
+
+    fun setCornerRadiusDp(radiusDp: Float) {
+        viewModelScope.launch {
+            settingsRepository.setCornerRadiusDp(radiusDp)
         }
     }
 
@@ -208,6 +280,7 @@ class SettingsViewModel(
             settingsRepository: SettingsRepository,
             nowPlayingRepository: NowPlayingRepository,
             lyricsRepository: LyricsRepository,
+            songOffsetRepository: SongOffsetRepository,
             syncEngine: SyncEngine,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -216,6 +289,7 @@ class SettingsViewModel(
                     settingsRepository = settingsRepository,
                     nowPlayingRepository = nowPlayingRepository,
                     lyricsRepository = lyricsRepository,
+                    songOffsetRepository = songOffsetRepository,
                     syncEngine = syncEngine,
                 ) as T
             }

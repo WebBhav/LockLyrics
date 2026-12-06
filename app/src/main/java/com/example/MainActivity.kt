@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -32,19 +33,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsStyle
 import com.example.service.LyricsNotificationHelper
 import com.example.ui.debug.DebugScreen
 import com.example.ui.debug.DebugViewModel
+import com.example.ui.lyrics.KineticLyricsScreen
+import com.example.ui.lyrics.LyricsControlActions
 import com.example.ui.lyrics.LyricsScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
@@ -79,7 +87,7 @@ private enum class HomeTab(
 
 class MainActivity : ComponentActivity() {
 
-    private val openLyricsSignal = MutableStateFlow(false)
+    private val externalTabSignal = MutableStateFlow<HomeTab?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,13 +100,15 @@ class MainActivity : ComponentActivity() {
             val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(
                 initialValue = AppSettings(),
             )
-            val shouldOpenLyrics by openLyricsSignal.collectAsStateWithLifecycle()
+            val externalTargetTab by externalTabSignal.collectAsStateWithLifecycle()
 
             val debugViewModel: DebugViewModel = viewModel(
                 factory = DebugViewModel.factory(
                     nowPlayingRepository = container.nowPlayingRepository,
+                    controlsRepository = container.controlsRepository,
                     settingsRepository = container.settingsRepository,
                     lyricsRepository = container.lyricsRepository,
+                    songOffsetRepository = container.songOffsetRepository,
                     syncEngine = container.syncEngine,
                 ),
             )
@@ -107,6 +117,7 @@ class MainActivity : ComponentActivity() {
                     settingsRepository = container.settingsRepository,
                     nowPlayingRepository = container.nowPlayingRepository,
                     lyricsRepository = container.lyricsRepository,
+                    songOffsetRepository = container.songOffsetRepository,
                     syncEngine = container.syncEngine,
                 ),
             )
@@ -115,8 +126,8 @@ class MainActivity : ComponentActivity() {
                 LockLyricsHomeShell(
                     debugViewModel = debugViewModel,
                     settingsViewModel = settingsViewModel,
-                    openLyricsSignal = shouldOpenLyrics,
-                    onConsumeOpenLyricsSignal = { openLyricsSignal.value = false },
+                    externalTargetTab = externalTargetTab,
+                    onConsumeExternalTab = { externalTabSignal.value = null },
                 )
             }
         }
@@ -129,8 +140,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNavigationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(LyricsNotificationHelper.EXTRA_OPEN_LYRICS, false) == true) {
-            openLyricsSignal.value = true
+        when {
+            intent?.getBooleanExtra(LyricsNotificationHelper.EXTRA_OPEN_SETTINGS, false) == true -> {
+                externalTabSignal.value = HomeTab.SETTINGS
+            }
+            intent?.getBooleanExtra(LyricsNotificationHelper.EXTRA_OPEN_LYRICS, false) == true -> {
+                externalTabSignal.value = HomeTab.LYRICS
+            }
         }
     }
 }
@@ -139,22 +155,46 @@ class MainActivity : ComponentActivity() {
 private fun LockLyricsHomeShell(
     debugViewModel: DebugViewModel,
     settingsViewModel: SettingsViewModel,
-    openLyricsSignal: Boolean,
-    onConsumeOpenLyricsSignal: () -> Unit,
+    externalTargetTab: HomeTab?,
+    onConsumeExternalTab: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val powerManager = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var isBatterySaverOn by remember { mutableStateOf(powerManager?.isPowerSaveMode == true) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isBatterySaverOn = powerManager?.isPowerSaveMode == true
+    }
+
     val state by debugViewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.DASHBOARD) }
 
-    LaunchedEffect(openLyricsSignal) {
-        if (openLyricsSignal) {
-            selectedTab = HomeTab.LYRICS
-            onConsumeOpenLyricsSignal()
+    LaunchedEffect(externalTargetTab) {
+        if (externalTargetTab != null) {
+            selectedTab = externalTargetTab
+            onConsumeExternalTab()
         }
     }
 
     BackHandler(enabled = selectedTab != HomeTab.DASHBOARD) {
         selectedTab = HomeTab.DASHBOARD
     }
+
+    val previewControlActions = remember(debugViewModel) {
+        LyricsControlActions(
+            onPlayPause = { debugViewModel.togglePlayPause() },
+            onSkipPrevious = { debugViewModel.skipToPrevious() },
+            onSkipNext = { debugViewModel.skipToNext() },
+            onSeekBackward10s = { debugViewModel.seekBackward10s() },
+            onSeekForward10s = { debugViewModel.seekForward10s() },
+            onPreviousLyricLine = { debugViewModel.seekToPreviousLyricLine() },
+            onNextLyricLine = { debugViewModel.seekToNextLyricLine() },
+            onAdjustOffset = { deltaMs -> debugViewModel.adjustCurrentSongOffsetMs(deltaMs) },
+            onResetOffset = { debugViewModel.resetCurrentSongOffsetMs() },
+            onOpenSettings = { selectedTab = HomeTab.SETTINGS },
+        )
+    }
+    val edgeGlowActive = state.settings.isEdgeGlowActive(isBatterySaverOn)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 840.dp
@@ -189,10 +229,10 @@ private fun LockLyricsHomeShell(
                             onOpenLiveLyrics = { selectedTab = HomeTab.LYRICS },
                             applyBottomNavPadding = false,
                         )
-                        HomeTab.LYRICS -> LyricsScreen(
-                            syncState = state.syncState,
-                            fontSizeSp = state.settings.fontSizeSp,
-                            onOffsetChange = { debugViewModel.setOffsetMs(it) },
+                        HomeTab.LYRICS -> InAppLyricsPreview(
+                            state = state,
+                            edgeGlowEnabled = edgeGlowActive,
+                            controlActions = previewControlActions,
                             onRetry = { debugViewModel.refetchLyrics() },
                         )
                         HomeTab.SETTINGS -> SettingsScreen(
@@ -240,10 +280,10 @@ private fun LockLyricsHomeShell(
                             onOpenLiveLyrics = { selectedTab = HomeTab.LYRICS },
                             applyBottomNavPadding = true,
                         )
-                        HomeTab.LYRICS -> LyricsScreen(
-                            syncState = state.syncState,
-                            fontSizeSp = state.settings.fontSizeSp,
-                            onOffsetChange = { debugViewModel.setOffsetMs(it) },
+                        HomeTab.LYRICS -> InAppLyricsPreview(
+                            state = state,
+                            edgeGlowEnabled = edgeGlowActive,
+                            controlActions = previewControlActions,
                             onRetry = { debugViewModel.refetchLyrics() },
                         )
                         HomeTab.SETTINGS -> SettingsScreen(
@@ -253,6 +293,39 @@ private fun LockLyricsHomeShell(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InAppLyricsPreview(
+    state: com.example.ui.debug.DebugUiState,
+    edgeGlowEnabled: Boolean,
+    controlActions: LyricsControlActions,
+    onRetry: () -> Unit,
+) {
+    when (state.settings.lyricsStyle) {
+        LyricsStyle.WORD_BY_WORD -> {
+            KineticLyricsScreen(
+                syncState = state.syncState,
+                capabilities = state.capabilities,
+                controlActions = controlActions,
+                edgeGlowEnabled = edgeGlowEnabled,
+                cornerRadiusDp = state.settings.cornerRadiusDp,
+            )
+        }
+
+        LyricsStyle.FULL_LINES -> {
+            LyricsScreen(
+                syncState = state.syncState,
+                fontSizeSp = state.settings.fontSizeSp,
+                capabilities = state.capabilities,
+                controlActions = controlActions,
+                onRetry = onRetry,
+                edgeGlowEnabled = edgeGlowEnabled,
+                cornerRadiusDp = state.settings.cornerRadiusDp,
+                tapToRevealControls = false,
+            )
         }
     }
 }
