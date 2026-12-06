@@ -96,6 +96,15 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             durationMs = syncState.nowPlaying.durationMs,
                         )
                     },
+                    onSeekTo = { positionMs ->
+                        val duration = syncState.nowPlaying.durationMs
+                        val clamped = if (duration > 0L) {
+                            positionMs.coerceIn(0L, duration)
+                        } else {
+                            positionMs.coerceAtLeast(0L)
+                        }
+                        container.controlsRepository.seekTo(clamped)
+                    },
                     onPreviousLyricLine = {
                         val target = LyricLineNavigator.previousLineSeekTargetMs(
                             lines = syncState.lines,

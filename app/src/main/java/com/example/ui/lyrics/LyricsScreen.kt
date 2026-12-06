@@ -108,9 +108,10 @@ fun LyricsScreen(
 
     var controlsVisible by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
+    var sliderInteracting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(controlsVisible, interactionNonce, tapToRevealControls) {
-        if (!tapToRevealControls || !controlsVisible) return@LaunchedEffect
+    LaunchedEffect(controlsVisible, interactionNonce, tapToRevealControls, sliderInteracting) {
+        if (!tapToRevealControls || !controlsVisible || sliderInteracting) return@LaunchedEffect
         delay(FULL_LINES_OVERLAY_AUTO_HIDE_MS)
         controlsVisible = false
     }
@@ -246,6 +247,10 @@ fun LyricsScreen(
                 actions = controlActions,
                 onDismiss = { controlsVisible = false },
                 onUserInteraction = { interactionNonce++ },
+                onAutoHidePausedChange = { paused ->
+                    sliderInteracting = paused
+                    if (!paused && controlsVisible) interactionNonce++
+                },
                 applySafeDrawingInsets = applySafeDrawingInsets,
             )
         }

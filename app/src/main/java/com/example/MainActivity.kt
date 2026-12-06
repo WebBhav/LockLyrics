@@ -218,6 +218,7 @@ private fun LockLyricsHomeShell(
             onSkipNext = { debugViewModel.skipToNext() },
             onSeekBackward10s = { debugViewModel.seekBackward10s() },
             onSeekForward10s = { debugViewModel.seekForward10s() },
+            onSeekTo = { positionMs -> debugViewModel.seekTo(positionMs) },
             onPreviousLyricLine = { debugViewModel.seekToPreviousLyricLine() },
             onNextLyricLine = { debugViewModel.seekToNextLyricLine() },
             onAdjustOffset = { deltaMs -> debugViewModel.adjustCurrentSongOffsetMs(deltaMs) },

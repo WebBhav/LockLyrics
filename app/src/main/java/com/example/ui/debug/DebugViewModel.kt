@@ -155,6 +155,16 @@ class DebugViewModel(
         )
     }
 
+    fun seekTo(positionMs: Long) {
+        val duration = syncEngine.syncState.value.nowPlaying.durationMs
+        val clamped = if (duration > 0L) {
+            positionMs.coerceIn(0L, duration)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        controlsRepository.seekTo(clamped)
+    }
+
     fun seekToPreviousLyricLine() {
         val state = syncEngine.syncState.value
         val target = LyricLineNavigator.previousLineSeekTargetMs(

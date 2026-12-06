@@ -479,9 +479,10 @@ fun KineticLyricsScreen(
     // Tap-to-reveal overlay state (auto-hides after 4 s of inactivity)
     var controlsVisible by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
+    var sliderInteracting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(controlsVisible, interactionNonce) {
-        if (!controlsVisible) return@LaunchedEffect
+    LaunchedEffect(controlsVisible, interactionNonce, sliderInteracting) {
+        if (!controlsVisible || sliderInteracting) return@LaunchedEffect
         delay(OVERLAY_AUTO_HIDE_MS)
         controlsVisible = false
     }
@@ -824,6 +825,10 @@ fun KineticLyricsScreen(
             actions = controlActions,
             onDismiss = { controlsVisible = false },
             onUserInteraction = { interactionNonce++ },
+            onAutoHidePausedChange = { paused ->
+                sliderInteracting = paused
+                if (!paused && controlsVisible) interactionNonce++
+            },
             applySafeDrawingInsets = applySafeDrawingInsets,
         )
 

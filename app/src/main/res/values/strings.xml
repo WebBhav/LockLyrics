@@ -131,6 +131,7 @@
     <string name="cd_pause">Pause</string>
     <string name="cd_seek_back_10s">Seek backward 10 seconds</string>
     <string name="cd_seek_forward_10s">Seek forward 10 seconds</string>
+    <string name="cd_seek_slider">Seek track position</string>
     <string name="control_prev_line">Prev line</string>
     <string name="control_next_line">Next line</string>
     <string name="control_seek_minus_10s">-10s</string>
@@ -139,7 +140,7 @@
     <string name="control_offset_minus_label">-50 ms</string>
     <string name="control_offset_plus_label">+50 ms</string>
     <string name="action_close">Close</string>
-    <string name="control_seek_unsupported_note">This player does not support seeking</string>
+    <string name="control_seek_unsupported_note">This player doesn\'t support seeking</string>
 
     <string name="section_lyrics_diagnostics">Lyrics Lookup &amp; Cache</string>
     <string name="lyrics_status_idle">Waiting for a track…</string>
