@@ -38,17 +38,6 @@ private const val LINE_BOOST_DURATION_SEC = 1.0f
 private const val LINE_BOOST_EXTRA_MULTIPLIER = 0.75f
 private const val MINIMUM_VISIBLE_ARC_DEGREES = 156f
 
-// Always-on base outline (~35% alpha) and ~16 dp soft inward bleed (~8% peak cumulative alpha)
-private const val BASE_OUTLINE_STROKE_DP = 2.5f
-private const val BASE_OUTLINE_ALPHA = (0.35f * 255f).toInt()
-private val BASE_INWARD_BLEED_WIDTHS_DP = floatArrayOf(32f, 24f, 16f, 8f) // clipped half = 16, 12, 8, 4 dp
-private val BASE_INWARD_BLEED_ALPHAS = intArrayOf(
-    (0.015f * 255f).toInt(),
-    (0.020f * 255f).toInt(),
-    (0.025f * 255f).toInt(),
-    (0.028f * 255f).toInt(),
-)
-
 // Travelling arc 4-layer border stroke widths (dp) and alphas — no BlurMaskFilter
 private val GLOW_STROKE_WIDTHS_DP = floatArrayOf(18f, 12f, 6f, 2.5f)
 private val GLOW_STROKE_ALPHAS = intArrayOf(
@@ -121,10 +110,8 @@ private fun resolveDisplayCornerRadiiPx(
 }
 
 private class EdgeGlowRenderer {
-    // Full-screen outer physical boundary (used to clip inward bleeds strictly inside the rounded screen)
+    // Full-screen outer physical boundary (used to clip inward bleed strictly inside the rounded screen)
     val outerClipPath = Path()
-    // Base outline path inset by half its stroke width so outer edge touches 0..W, 0..H cleanly
-    val baseOutlinePath = Path()
     // Preallocated concentric paths for the 4 travelling glow strokes (each inset by half its stroke width)
     val glowLayerPaths = Array(GLOW_STROKE_WIDTHS_DP.size) { Path() }
 
@@ -156,11 +143,6 @@ private class EdgeGlowRenderer {
 
     var rotationDegrees: Float = -90f
     var boostRemainingSec: Float = 0f
-
-    val baseOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeJoin = Paint.Join.ROUND
-    }
 
     val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -217,10 +199,6 @@ private class EdgeGlowRenderer {
 
             // Outer physical screen rounded rect (zero margin — hugs all four physical edges)
             buildInsetRoundRect(outerClipPath, width, height, 0f, radii)
-
-            // Always-on base outline inset by half its stroke width so it is never clipped
-            val baseHalfStroke = (BASE_OUTLINE_STROKE_DP * densityPx) * 0.5f
-            buildInsetRoundRect(baseOutlinePath, width, height, baseHalfStroke, radii)
 
             // Each travelling glow stroke inset by half its own stroke width so outer edge hugs 0..W, 0..H
             for (i in GLOW_STROKE_WIDTHS_DP.indices) {
@@ -312,8 +290,8 @@ private class EdgeGlowRenderer {
  * padding and windowInsetsPadding):
  * - Hugs all four physical screen edges in both portrait and landscape using real display corner
  *   radii from `rootWindowInsets.getRoundedCorner(...)` on API 31+ (40 dp fallback on API < 31)
- * - Always-on base outline (~35% alpha) + ~16 dp soft inward bleed (~8% peak alpha) on all 4 sides
- * - Brighter rotating SweepGradient arc on top spanning >= [minArcDegrees] (>= 2 adjacent sides)
+ * - Shows ONLY the moving rotating SweepGradient arc spanning >= [minArcDegrees] (>= 2 adjacent
+ *   sides) with its localized inward bleed strictly underneath the lit arc (unlit border stays dark)
  * - Every stroke inset by half its stroke width so nothing is clipped by the physical screen edge
  * - Zero draw-path allocations; pauses when playback is paused or screen is off
  */
@@ -400,24 +378,15 @@ fun EdgeFlashOverlay(
         renderer.updateShaderRotation()
 
         val outerClipPath = renderer.outerClipPath
-        val baseOutlinePath = renderer.baseOutlinePath
         val glowLayerPaths = renderer.glowLayerPaths
-        val basePaint = renderer.baseOutlinePaint
         val sweepPaint = renderer.sweepPaint
 
         drawIntoCanvas { canvas ->
             val nativeCanvas = canvas.nativeCanvas
 
-            // 1. Always-on ~16 dp soft inward bleed (~8% peak cumulative alpha) along every side
+            // 1. Soft ~24 dp inward bleed strictly underneath the lit travelling arc, fading out with it
             nativeCanvas.save()
             nativeCanvas.clipPath(outerClipPath)
-            for (i in BASE_INWARD_BLEED_WIDTHS_DP.indices) {
-                basePaint.color = (BASE_INWARD_BLEED_ALPHAS[i] shl 24) or tintRgb
-                basePaint.strokeWidth = BASE_INWARD_BLEED_WIDTHS_DP[i] * densityPx
-                nativeCanvas.drawPath(outerClipPath, basePaint)
-            }
-
-            // 2. Soft ~24 dp inward bleed along the travelling arc, clipped inside physical display
             for (i in ARC_INWARD_BLEED_WIDTHS_DP.indices) {
                 sweepPaint.strokeWidth = ARC_INWARD_BLEED_WIDTHS_DP[i] * densityPx
                 sweepPaint.alpha = ARC_INWARD_BLEED_ALPHAS[i]
@@ -425,12 +394,7 @@ fun EdgeFlashOverlay(
             }
             nativeCanvas.restore()
 
-            // 3. Always-on base outline (~35% alpha) hugging all four physical edges (inset by half width)
-            basePaint.color = (BASE_OUTLINE_ALPHA shl 24) or tintRgb
-            basePaint.strokeWidth = BASE_OUTLINE_STROKE_DP * densityPx
-            nativeCanvas.drawPath(baseOutlinePath, basePaint)
-
-            // 4. Travelling arc 4-layer border strokes on top (brighter), each inset by half stroke width
+            // 2. Travelling arc 4-layer border strokes on top, each inset by half stroke width
             for (i in GLOW_STROKE_WIDTHS_DP.indices) {
                 sweepPaint.strokeWidth = GLOW_STROKE_WIDTHS_DP[i] * densityPx
                 sweepPaint.alpha = GLOW_STROKE_ALPHAS[i]
