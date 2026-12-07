@@ -193,4 +193,7 @@
     <string name="action_copied">Copied</string>
     <string name="action_clear">Clear</string>
     <string name="cd_crash_report">Previous crash stack trace</string>
+    <string name="intro_word_lock">Lock</string>
+    <string name="intro_word_lyrics">Lyrics</string>
+    <string name="cd_launch_intro_skip">Skip startup animation</string>
 </resources>

@@ -172,7 +172,7 @@ object LyricsNotificationHelper {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_LIVE_LYRICS)
-            .setSmallIcon(R.drawable.ic_notification_lyrics)
+            .setSmallIcon(R.drawable.ic_stat_lyrics)
             .setContentTitle(content.title)
             .setContentText(content.text)
             .setSubText(content.subText.takeIf { it.isNotBlank() })
@@ -244,7 +244,7 @@ object LyricsNotificationHelper {
         )
 
         return NotificationCompat.Builder(context, CHANNEL_LIVE_LYRICS)
-            .setSmallIcon(R.drawable.ic_notification_lyrics)
+            .setSmallIcon(R.drawable.ic_stat_lyrics)
             .setContentTitle(context.getString(R.string.notif_minimal_title))
             .setContentText(songSubText.ifBlank { context.getString(R.string.notif_minimal_text) })
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -278,7 +278,7 @@ object LyricsNotificationHelper {
         val subText = listOf(trackTitle, trackArtist).filter { it.isNotBlank() }.joinToString(" · ")
 
         val builder = NotificationCompat.Builder(context, CHANNEL_FULLSCREEN_LYRICS)
-            .setSmallIcon(R.drawable.ic_notification_lyrics)
+            .setSmallIcon(R.drawable.ic_stat_lyrics)
             .setContentTitle(trackTitle.ifBlank { context.getString(R.string.app_name) })
             .setContentText(context.getString(R.string.notif_fullscreen_tap_hint))
             .setSubText(subText.takeIf { it.isNotBlank() })

@@ -35,18 +35,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,6 +59,8 @@ import com.example.data.settings.LyricsStyle
 import com.example.service.LyricsNotificationHelper
 import com.example.ui.debug.DebugScreen
 import com.example.ui.debug.DebugViewModel
+import com.example.ui.intro.LaunchIntro
+import com.example.ui.intro.LaunchIntroGate
 import com.example.ui.lyrics.KineticLyricsScreen
 import com.example.ui.lyrics.LyricsControlActions
 import com.example.ui.lyrics.LyricsScreen
@@ -99,9 +104,16 @@ class MainActivity : ComponentActivity() {
     private val externalTabSignal = MutableStateFlow<HomeTab?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         applyAppSystemBarStyle(isDark = true)
         handleNavigationIntent(intent)
+
+        val shouldShowLaunchIntro = LaunchIntroGate.shouldShowOnMainActivityCreate(
+            context = this,
+            intent = intent,
+            savedInstanceState = savedInstanceState,
+        )
 
         val container = (application as LockLyricsApp).container
 
@@ -137,12 +149,41 @@ class MainActivity : ComponentActivity() {
             )
 
             LockLyricsTheme(themeMode = settings.themeMode) {
-                LockLyricsHomeShell(
-                    debugViewModel = debugViewModel,
-                    settingsViewModel = settingsViewModel,
-                    externalTargetTab = externalTargetTab,
-                    onConsumeExternalTab = { externalTabSignal.value = null },
-                )
+                var showLaunchIntro by remember { mutableStateOf(shouldShowLaunchIntro) }
+                val mainScreenOffsetDp = remember {
+                    mutableFloatStateOf(
+                        if (shouldShowLaunchIntro) LaunchIntroGate.MAIN_SCREEN_RISE_DP else 0f,
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationY = mainScreenOffsetDp.floatValue.dp.toPx()
+                            },
+                    ) {
+                        LockLyricsHomeShell(
+                            debugViewModel = debugViewModel,
+                            settingsViewModel = settingsViewModel,
+                            externalTargetTab = externalTargetTab,
+                            onConsumeExternalTab = { externalTabSignal.value = null },
+                        )
+                    }
+
+                    if (showLaunchIntro) {
+                        LaunchIntro(
+                            onMainScreenOffsetChange = { offsetDp ->
+                                mainScreenOffsetDp.floatValue = offsetDp
+                            },
+                            onFinished = {
+                                mainScreenOffsetDp.floatValue = 0f
+                                showLaunchIntro = false
+                            },
+                        )
+                    }
+                }
             }
         }
     }

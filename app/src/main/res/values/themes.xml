@@ -6,4 +6,11 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <style name="Theme.LockLyrics.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/spotify_dark_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.LockLyrics</item>
+        <item name="android:windowBackground">@color/spotify_dark_background</item>
+    </style>
 </resources>
