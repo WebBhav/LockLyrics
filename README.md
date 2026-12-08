@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon-512.png" alt="LockLyrics icon" width="120" height="120" />
+  <img src="app/src/main/res/drawable/img_album_placeholder_1796494502061.jpg" width="120" height="120" />
 </p>
 
 <h1 align="center">LockLyrics</h1>
