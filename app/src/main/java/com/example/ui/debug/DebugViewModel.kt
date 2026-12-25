@@ -12,15 +12,19 @@ import com.example.data.media.NowPlayingRepository
 import com.example.data.media.PlaybackCapabilities
 import com.example.data.model.NowPlaying
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsPage
 import com.example.data.settings.SettingsRepository
 import com.example.domain.lyrics.CleanedTrackMetadata
 import com.example.domain.lyrics.TitleCleaner
 import com.example.domain.sync.LyricLineNavigator
 import com.example.domain.sync.SyncEngine
 import com.example.domain.sync.SyncState
+import com.example.service.LockScreenDiagnostics
 import com.example.service.LyricsForegroundService
 import com.example.util.PermissionHelper
 import com.example.util.PermissionSnapshot
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +43,9 @@ data class DebugUiState(
     val syncState: SyncState = SyncState(),
     val capabilities: PlaybackCapabilities = PlaybackCapabilities(),
     val cachedLyricsCount: Int = 0,
+    val lastAutoStart: String = "None yet",
+    val notificationStatus: String = "Not posted yet (service stopped)",
+    val testCountdownSeconds: Int = 0,
 )
 
 class DebugViewModel(
@@ -51,19 +58,37 @@ class DebugViewModel(
 ) : ViewModel() {
 
     private val _permissions = MutableStateFlow(PermissionSnapshot())
+    private val _testCountdownSeconds = MutableStateFlow(0)
+    private var testAutoStartJob: Job? = null
+
+    private val diagnosticsFlow = combine(
+        LockScreenDiagnostics.lastAutoStart,
+        LockScreenDiagnostics.notificationStatus,
+        _testCountdownSeconds,
+    ) { lastAutoStart, notifStatus, countdown ->
+        DiagnosticsBundle(lastAutoStart, notifStatus, countdown)
+    }
+
+    private data class DiagnosticsBundle(
+        val lastAutoStart: String,
+        val notificationStatus: String,
+        val testCountdownSeconds: Int,
+    )
 
     private val serviceStatusFlow = combine(
         nowPlayingRepository.isListenerConnected,
         nowPlayingRepository.isForegroundServiceRunning,
         controlsRepository.capabilities,
-    ) { connected, running, caps ->
-        ServiceBundle(connected, running, caps)
+        diagnosticsFlow,
+    ) { connected, running, caps, diag ->
+        ServiceBundle(connected, running, caps, diag)
     }
 
     private data class ServiceBundle(
         val isConnected: Boolean,
         val isServiceRunning: Boolean,
         val capabilities: PlaybackCapabilities,
+        val diagnostics: DiagnosticsBundle,
     )
 
     val uiState: StateFlow<DebugUiState> = combine(
@@ -89,6 +114,9 @@ class DebugViewModel(
             syncState = syncState,
             capabilities = service.capabilities,
             cachedLyricsCount = cachedCount,
+            lastAutoStart = service.diagnostics.lastAutoStart,
+            notificationStatus = service.diagnostics.notificationStatus,
+            testCountdownSeconds = service.diagnostics.testCountdownSeconds,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -122,6 +150,12 @@ class DebugViewModel(
         if (songKey.isBlank()) return
         viewModelScope.launch {
             songOffsetRepository.resetOffsetMs(songKey)
+        }
+    }
+
+    fun setDefaultLyricsPage(page: LyricsPage) {
+        viewModelScope.launch {
+            settingsRepository.setDefaultLyricsPage(page)
         }
     }
 
@@ -210,6 +244,43 @@ class DebugViewModel(
             LyricsForegroundService.stop(context)
         } else {
             LyricsForegroundService.start(context)
+        }
+    }
+
+    fun startForegroundServiceNow(context: Context) {
+        LyricsForegroundService.start(context)
+    }
+
+    fun enableLockScreenAutoStart(context: Context) {
+        viewModelScope.launch {
+            settingsRepository.setLockScreenActivityEnabled(true)
+            if (syncEngine.syncState.value.nowPlaying.isPlaying &&
+                !nowPlayingRepository.isForegroundServiceRunning.value
+            ) {
+                LyricsForegroundService.start(context)
+            }
+        }
+    }
+
+    fun testLockScreenAutoStart(context: Context) {
+        val appContext = context.applicationContext
+        testAutoStartJob?.cancel()
+        testAutoStartJob = viewModelScope.launch {
+            try {
+                for (remaining in 5 downTo 1) {
+                    _testCountdownSeconds.value = remaining
+                    delay(1_000L)
+                }
+                _testCountdownSeconds.value = 0
+                LyricsForegroundService.attemptLockScreenAutoStart(
+                    context = appContext,
+                    trigger = "test_button",
+                    syncEngine = syncEngine,
+                    settings = uiState.value.settings,
+                )
+            } finally {
+                _testCountdownSeconds.value = 0
+            }
         }
     }
 

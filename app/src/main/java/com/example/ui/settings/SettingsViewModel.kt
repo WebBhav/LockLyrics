@@ -5,15 +5,19 @@ import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.lyrics.LyricsCatalog
 import com.example.data.lyrics.LyricsRepository
+import com.example.data.lyrics.LyricsResult
 import com.example.data.lyrics.ProviderTestOutcome
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.media.NowPlayingRepository
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsPage
 import com.example.data.settings.LyricsStyle
 import com.example.data.settings.SettingsRepository
 import com.example.data.settings.ThemeMode
 import com.example.domain.lyrics.PunctuationMode
+import com.example.domain.lyrics.TimingQuality
 import com.example.domain.sync.SyncEngine
 import com.example.service.LyricsForegroundService
 import com.example.ui.lyrics.hasTiltParallaxSensor
@@ -40,6 +44,10 @@ data class SettingsUiState(
     val activeSongLabel: String = "",
     val activeSongOffsetMs: Int = 0,
     val configuredProviders: List<String> = emptyList(),
+    val activeSourceName: String = "",
+    val activeTimingQuality: TimingQuality = TimingQuality.NONE,
+    val activeWordTimingReal: Boolean = false,
+    val activeFromCache: Boolean = false,
     val isTestingProviders: Boolean = false,
     val providerTestResults: List<ProviderTestOutcome> = emptyList(),
     val providerTestTrackLabel: String = "",
@@ -157,6 +165,24 @@ class SettingsViewModel(
             activeSongLabel = trackLabel,
             activeSongOffsetMs = syncState.offsetMs,
             configuredProviders = lyricsRepository.configuredProviderNames,
+            activeSourceName = when (val res = syncState.lyricsResult) {
+                is LyricsResult.Synced -> res.sourceName
+                is LyricsResult.Plain -> res.sourceName
+                is LyricsResult.NotFound -> res.sourceName
+                else -> ""
+            },
+            activeTimingQuality = when (val res = syncState.lyricsResult) {
+                is LyricsResult.Synced -> res.timingQuality
+                is LyricsResult.Plain -> TimingQuality.PLAIN
+                else -> TimingQuality.NONE
+            },
+            activeWordTimingReal = (syncState.lyricsResult as? LyricsResult.Synced)?.isWordTimingReal == true,
+            activeFromCache = when (val res = syncState.lyricsResult) {
+                is LyricsResult.Synced -> res.fromCache
+                is LyricsResult.Plain -> res.fromCache
+                is LyricsResult.NotFound -> res.fromCache
+                else -> false
+            },
             isTestingProviders = providerTest.isTesting,
             providerTestResults = providerTest.results,
             providerTestTrackLabel = providerTest.trackLabel,
@@ -269,6 +295,44 @@ class SettingsViewModel(
         }
     }
 
+    fun toggleProviderEnabled(providerId: String) {
+        viewModelScope.launch {
+            val current = uiState.value.settings.enabledProviders
+            val updated = if (providerId in current) current - providerId else current + providerId
+            settingsRepository.setEnabledProviders(updated)
+        }
+    }
+
+    fun moveProviderUp(providerId: String) {
+        viewModelScope.launch {
+            val order = LyricsCatalog.normalizeOrder(uiState.value.settings.providerOrder).toMutableList()
+            val idx = order.indexOf(providerId)
+            if (idx > 0) {
+                val item = order.removeAt(idx)
+                order.add(idx - 1, item)
+                settingsRepository.setProviderOrder(order)
+            }
+        }
+    }
+
+    fun moveProviderDown(providerId: String) {
+        viewModelScope.launch {
+            val order = LyricsCatalog.normalizeOrder(uiState.value.settings.providerOrder).toMutableList()
+            val idx = order.indexOf(providerId)
+            if (idx in 0 until order.lastIndex) {
+                val item = order.removeAt(idx)
+                order.add(idx + 1, item)
+                settingsRepository.setProviderOrder(order)
+            }
+        }
+    }
+
+    fun setDefaultLyricsPage(page: LyricsPage) {
+        viewModelScope.launch {
+            settingsRepository.setDefaultLyricsPage(page)
+        }
+    }
+
     fun setWordsOnScreen(count: Int) {
         viewModelScope.launch {
             settingsRepository.setWordsOnScreen(count)
@@ -284,6 +348,30 @@ class SettingsViewModel(
     fun setTiltParallaxEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setTiltParallaxEnabled(enabled)
+        }
+    }
+
+    fun setBreakMinSeconds(seconds: Int) {
+        viewModelScope.launch {
+            settingsRepository.setBreakMinSeconds(seconds)
+        }
+    }
+
+    fun setBreakDiagnosticsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setBreakDiagnosticsEnabled(enabled)
+        }
+    }
+
+    fun setConstellationPageEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setConstellationPageEnabled(enabled)
+        }
+    }
+
+    fun setConstellationTwinkleEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setConstellationTwinkleEnabled(enabled)
         }
     }
 
@@ -303,6 +391,8 @@ class SettingsViewModel(
                     artist = track.artist,
                     album = track.album,
                     durationMs = track.durationMs,
+                    isrc = track.isrc,
+                    providerOrder = uiState.value.settings.providerOrder,
                 )
                 _providerTestResults.value = outcomes
             } finally {

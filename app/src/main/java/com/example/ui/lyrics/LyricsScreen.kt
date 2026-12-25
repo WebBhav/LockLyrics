@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +82,7 @@ import com.example.R
 import com.example.data.lyrics.LyricsResult
 import com.example.data.media.PlaybackCapabilities
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsPage
 import com.example.domain.lyrics.LyricLine
 import com.example.domain.sync.SyncState
 import com.example.ui.theme.ElectricCyan
@@ -102,6 +106,8 @@ fun LyricsScreen(
     cornerRadiusDp: Float = AppSettings.DEFAULT_CORNER_RADIUS_DP,
     tapToRevealControls: Boolean = false,
     applySafeDrawingInsets: Boolean = true,
+    defaultPage: LyricsPage = LyricsPage.LYRICS,
+    onDefaultPageChange: ((LyricsPage) -> Unit)? = null,
 ) {
     val nowPlaying = syncState.nowPlaying
     val paletteColors = rememberAlbumPaletteColors(nowPlaying.albumArt)
@@ -164,6 +170,21 @@ fun LyricsScreen(
                 )
             }
 
+            val initialPageIndex = remember { if (defaultPage == LyricsPage.MUSIC_CARD) 1 else 0 }
+            val pagerState = rememberPagerState(initialPage = initialPageIndex, pageCount = { 2 })
+            val latestOnPageChange by rememberUpdatedState(onDefaultPageChange)
+            var indicatorVisible by remember { mutableStateOf(true) }
+            var indicatorNonce by remember { mutableIntStateOf(0) }
+            LaunchedEffect(pagerState.currentPage) {
+                latestOnPageChange?.invoke(if (pagerState.currentPage == 1) LyricsPage.MUSIC_CARD else LyricsPage.LYRICS)
+                indicatorVisible = true
+                indicatorNonce++
+            }
+            LaunchedEffect(indicatorNonce) {
+                delay(2_200L)
+                indicatorVisible = false
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -171,59 +192,92 @@ fun LyricsScreen(
                     .widthIn(max = 680.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                when {
-                    !nowPlaying.hasTrack || syncState.lyricsResult is LyricsResult.Idle -> {
-                        LyricsEmptyState(
-                            icon = Icons.Rounded.MusicNote,
-                            title = stringResource(R.string.lyrics_idle_title),
-                            subtitle = stringResource(R.string.lyrics_idle_subtitle),
-                        )
-                    }
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !controlsVisible && !sliderInteracting,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("full_lines_horizontal_pager"),
+                ) { page ->
+                    if (page == 0) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            when {
+                                !nowPlaying.hasTrack || syncState.lyricsResult is LyricsResult.Idle -> {
+                                    LyricsEmptyState(
+                                        icon = Icons.Rounded.MusicNote,
+                                        title = stringResource(R.string.lyrics_idle_title),
+                                        subtitle = stringResource(R.string.lyrics_idle_subtitle),
+                                    )
+                                }
 
-                    syncState.lyricsResult is LyricsResult.Loading -> {
-                        LyricsLoadingState()
-                    }
+                                syncState.lyricsResult is LyricsResult.Loading -> {
+                                    LyricsLoadingState()
+                                }
 
-                    syncState.isSynced -> {
-                        SyncedLyricsList(
-                            lines = syncState.lines,
-                            currentIndex = syncState.currentIndex,
-                            fontSizeSp = fontSizeSp,
-                        )
-                    }
+                                syncState.isSynced -> {
+                                    SyncedLyricsList(
+                                        lines = syncState.lines,
+                                        currentIndex = syncState.currentIndex,
+                                        fontSizeSp = fontSizeSp,
+                                    )
+                                }
 
-                    syncState.isPlainOnly -> {
-                        PlainLyricsList(
-                            lines = syncState.plainLines,
-                            fontSizeSp = fontSizeSp,
-                        )
-                    }
+                                syncState.isPlainOnly -> {
+                                    PlainLyricsList(
+                                        lines = syncState.plainLines,
+                                        fontSizeSp = fontSizeSp,
+                                    )
+                                }
 
-                    syncState.lyricsResult is LyricsResult.NotFound -> {
-                        val isInstrumental = syncState.lyricsResult.instrumental
-                        LyricsEmptyState(
-                            icon = if (isInstrumental) Icons.Rounded.Piano else Icons.Rounded.MusicOff,
-                            title = if (isInstrumental) {
-                                stringResource(R.string.lyrics_status_instrumental)
-                            } else {
-                                stringResource(R.string.lyrics_not_found_title)
-                            },
-                            subtitle = if (isInstrumental) {
-                                stringResource(R.string.lyrics_instrumental_subtitle)
-                            } else {
-                                stringResource(R.string.lyrics_not_found_subtitle)
-                            },
-                            onRetry = onRetry,
-                        )
-                    }
+                                syncState.lyricsResult is LyricsResult.NotFound -> {
+                                    val isInstrumental = syncState.lyricsResult.instrumental
+                                    LyricsEmptyState(
+                                        icon = if (isInstrumental) Icons.Rounded.Piano else Icons.Rounded.MusicOff,
+                                        title = if (isInstrumental) {
+                                            stringResource(R.string.lyrics_status_instrumental)
+                                        } else {
+                                            stringResource(R.string.lyrics_not_found_title)
+                                        },
+                                        subtitle = if (isInstrumental) {
+                                            stringResource(R.string.lyrics_instrumental_subtitle)
+                                        } else {
+                                            stringResource(R.string.lyrics_not_found_subtitle)
+                                        },
+                                        onRetry = onRetry,
+                                    )
+                                }
 
-                    syncState.lyricsResult is LyricsResult.Error -> {
-                        LyricsErrorState(
-                            message = syncState.lyricsResult.message,
-                            onRetry = onRetry,
+                                syncState.lyricsResult is LyricsResult.Error -> {
+                                    LyricsErrorState(
+                                        message = syncState.lyricsResult.message,
+                                        onRetry = onRetry,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        MusicCard(
+                            title = nowPlaying.title,
+                            artist = nowPlaying.artist,
+                            albumArt = nowPlaying.albumArt,
+                            positionMs = syncState.estimatedPositionMs,
+                            durationMs = nowPlaying.durationMs,
+                            isPlaying = nowPlaying.isPlaying,
+                            lyricsResult = syncState.lyricsResult,
+                            onRetryLyrics = onRetry,
                         )
                     }
                 }
+
+                LyricsPageIndicator(
+                    currentPage = pagerState.currentPage,
+                    pageCount = 2,
+                    visible = indicatorVisible && !controlsVisible,
+                    contentDesc = stringResource(R.string.cd_lyrics_page_indicator, pagerState.currentPage + 1, 2),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                )
             }
 
             if (!tapToRevealControls && nowPlaying.hasTrack) {

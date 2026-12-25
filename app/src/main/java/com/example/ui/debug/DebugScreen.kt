@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
@@ -68,14 +69,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.lyrics.LyricsCatalog
 import com.example.data.lyrics.LyricsResult
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.model.NowPlaying
@@ -89,6 +93,7 @@ import com.example.ui.theme.SpotifySecondaryButton
 import com.example.ui.theme.spotifyCardColors
 import com.example.ui.theme.spotifyCardElevation
 import com.example.ui.theme.spotifySliderColors
+import com.example.service.LockScreenDiagnostics
 import com.example.util.CrashLogger
 import com.example.util.PermissionHelper
 import kotlin.math.roundToInt
@@ -213,25 +218,54 @@ fun DebugScreen(
 
                 item(key = "setup") {
                     SetupStatusCard(
+                        autoStartEnabled = state.settings.lockScreenActivityEnabled,
+                        serviceRunning = state.isForegroundServiceRunning,
                         notificationAccessGranted = state.permissions.notificationAccessGranted,
                         postNotificationsGranted = state.permissions.postNotificationsGranted,
-                        fullScreenIntentAllowed = state.permissions.fullScreenIntentAllowed,
+                        notificationsAllowed = state.permissions.notificationsEnabled,
+                        overlayGranted = state.permissions.overlayGranted,
                         batteryOptimizationExempt = state.permissions.batteryOptimizationExempt,
+                        lastAutoStart = state.lastAutoStart,
+                        notificationStatus = state.notificationStatus,
+                        testCountdownSeconds = state.testCountdownSeconds,
+                        onEnableAutoStart = {
+                            viewModel.enableLockScreenAutoStart(context)
+                        },
+                        onStartService = {
+                            viewModel.startForegroundServiceNow(context)
+                        },
                         onGrantNotificationAccess = {
                             PermissionHelper.openNotificationListenerSettings(context)
                         },
                         onGrantPostNotifications = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !state.permissions.postNotificationsGranted
+                            ) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
                                 PermissionHelper.openAppNotificationSettings(context)
                             }
                         },
-                        onGrantFullScreenIntent = {
-                            PermissionHelper.openFullScreenIntentSettings(context)
+                        onGrantOverlay = {
+                            PermissionHelper.openOverlaySettings(context)
                         },
                         onGrantBatteryExemption = {
                             PermissionHelper.openBatteryOptimizationSettings(context)
+                        },
+                        onCopyDiagnostics = {
+                            runCatching {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                val report = LockScreenDiagnostics.buildCopyReport(
+                                    lastAutoStartText = state.lastAutoStart,
+                                    notificationStatusText = state.notificationStatus,
+                                )
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("LockLyrics Lock-Screen Diagnostics", report)
+                                )
+                            }
+                        },
+                        onTestLockScreenStart = {
+                            viewModel.testLockScreenAutoStart(context)
                         },
                     )
                 }
@@ -374,16 +408,38 @@ private fun TelemetryRow(
 
 @Composable
 private fun SetupStatusCard(
+    autoStartEnabled: Boolean,
+    serviceRunning: Boolean,
     notificationAccessGranted: Boolean,
     postNotificationsGranted: Boolean,
-    fullScreenIntentAllowed: Boolean,
+    notificationsAllowed: Boolean,
+    overlayGranted: Boolean,
     batteryOptimizationExempt: Boolean,
+    lastAutoStart: String,
+    notificationStatus: String,
+    testCountdownSeconds: Int,
+    onEnableAutoStart: () -> Unit,
+    onStartService: () -> Unit,
     onGrantNotificationAccess: () -> Unit,
     onGrantPostNotifications: () -> Unit,
-    onGrantFullScreenIntent: () -> Unit,
+    onGrantOverlay: () -> Unit,
     onGrantBatteryExemption: () -> Unit,
+    onCopyDiagnostics: () -> Unit,
+    onTestLockScreenStart: () -> Unit,
 ) {
     val extendedColors = LocalExtendedColors.current
+    var copiedDiagnostics by remember(lastAutoStart, notificationStatus) { mutableStateOf(false) }
+
+    val lockScreenIsDefault = autoStartEnabled &&
+        serviceRunning &&
+        notificationsAllowed &&
+        overlayGranted &&
+        batteryOptimizationExempt
+    val defaultStatusColor = if (lockScreenIsDefault) {
+        extendedColors.statusGranted
+    } else {
+        extendedColors.statusPending
+    }
 
     Card(
         modifier = Modifier
@@ -410,6 +466,176 @@ private fun SetupStatusCard(
                 )
             }
 
+            // Combined "Lock screen is default" row (green ONLY when all 5 checks pass)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = defaultStatusColor.copy(alpha = 0.12f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lockscreen_default_row"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (lockScreenIsDefault) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.WarningAmber
+                            },
+                            contentDescription = stringResource(R.string.cd_permission_status),
+                            tint = defaultStatusColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.setup_default_lockscreen_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = defaultStatusColor,
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(
+                            if (lockScreenIsDefault) {
+                                R.string.setup_default_lockscreen_ready
+                            } else {
+                                R.string.setup_default_lockscreen_pending
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (!autoStartEnabled) {
+                        SetupFixRow(
+                            label = stringResource(R.string.setup_fix_auto_start),
+                            actionLabel = stringResource(R.string.setup_fix_auto_start_action),
+                            tag = "fix_auto_start_button",
+                            onClick = onEnableAutoStart,
+                        )
+                    }
+                    if (!serviceRunning) {
+                        SetupFixRow(
+                            label = stringResource(R.string.setup_fix_service),
+                            actionLabel = stringResource(R.string.setup_fix_service_action),
+                            tag = "fix_service_button",
+                            onClick = onStartService,
+                        )
+                    }
+                    if (!notificationsAllowed) {
+                        SetupFixRow(
+                            label = stringResource(R.string.setup_fix_notifications),
+                            actionLabel = stringResource(R.string.setup_fix_notifications_action),
+                            tag = "fix_notifications_button",
+                            onClick = onGrantPostNotifications,
+                        )
+                    }
+                    if (!overlayGranted) {
+                        SetupFixRow(
+                            label = stringResource(R.string.setup_fix_overlay),
+                            actionLabel = stringResource(R.string.setup_fix_overlay_action),
+                            tag = "fix_overlay_button",
+                            onClick = onGrantOverlay,
+                        )
+                    }
+                    if (!batteryOptimizationExempt) {
+                        SetupFixRow(
+                            label = stringResource(R.string.setup_fix_battery),
+                            actionLabel = stringResource(R.string.setup_fix_battery_action),
+                            tag = "fix_battery_button",
+                            onClick = onGrantBatteryExemption,
+                        )
+                    }
+                }
+            }
+
+            // Diagnostics lines + Copy + 5 s Test lock-screen start button
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = extendedColors.elevatedSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("lockscreen_diagnostics_box"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setup_last_auto_start_line, lastAutoStart),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("last_auto_start_text"),
+                    )
+                    Text(
+                        text = stringResource(R.string.setup_lyric_notification_line, notificationStatus),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("lyric_notification_status_text"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SpotifySecondaryButton(
+                            onClick = {
+                                onCopyDiagnostics()
+                                copiedDiagnostics = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("copy_lockscreen_diagnostics_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (copiedDiagnostics) R.string.action_copied else R.string.action_copy
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+
+                        SpotifyPrimaryButton(
+                            onClick = onTestLockScreenStart,
+                            enabled = testCountdownSeconds == 0,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_lockscreen_start_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (testCountdownSeconds > 0) {
+                                    stringResource(R.string.setup_test_lockscreen_countdown, testCountdownSeconds)
+                                } else {
+                                    stringResource(R.string.setup_test_lockscreen_button)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = extendedColors.divider)
+
             PermissionRow(
                 icon = Icons.Rounded.Headphones,
                 title = stringResource(R.string.perm_notification_access_title),
@@ -425,20 +651,9 @@ private fun SetupStatusCard(
                 icon = Icons.Outlined.NotificationsActive,
                 title = stringResource(R.string.perm_post_notifications_title),
                 description = stringResource(R.string.perm_post_notifications_desc),
-                granted = postNotificationsGranted,
+                granted = postNotificationsGranted && notificationsAllowed,
                 buttonTag = "grant_post_notifications_button",
                 onAction = onGrantPostNotifications,
-            )
-
-            HorizontalDivider(color = extendedColors.divider)
-
-            PermissionRow(
-                icon = Icons.Outlined.Fullscreen,
-                title = stringResource(R.string.perm_full_screen_intent_title),
-                description = stringResource(R.string.perm_full_screen_intent_desc),
-                granted = fullScreenIntentAllowed,
-                buttonTag = "grant_full_screen_intent_button",
-                onAction = onGrantFullScreenIntent,
             )
 
             HorizontalDivider(color = extendedColors.divider)
@@ -450,6 +665,41 @@ private fun SetupStatusCard(
                 granted = batteryOptimizationExempt,
                 buttonTag = "grant_battery_exemption_button",
                 onAction = onGrantBatteryExemption,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupFixRow(
+    label: String,
+    actionLabel: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val extendedColors = LocalExtendedColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = extendedColors.statusPending,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+        )
+        SpotifySecondaryButton(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.testTag(tag),
+        ) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
             )
         }
     }
@@ -615,7 +865,14 @@ private fun LyricsDiagnosticsCard(
     onRefetch: () -> Unit,
 ) {
     val extendedColors = LocalExtendedColors.current
+    val uriHandler = LocalUriHandler.current
 
+    val rawSourceName = when (lyricsResult) {
+        is LyricsResult.Synced -> lyricsResult.sourceName
+        is LyricsResult.Plain -> lyricsResult.sourceName
+        is LyricsResult.NotFound -> lyricsResult.sourceName
+        else -> ""
+    }
     val sourceDisplay: String? = when (lyricsResult) {
         is LyricsResult.Synced -> formatLyricsSourceLabel(
             fromCache = lyricsResult.fromCache,
@@ -681,6 +938,22 @@ private fun LyricsDiagnosticsCard(
                         )
                     }
                 }
+            }
+
+            val sourceCredit = LyricsCatalog.attributionForSourceName(rawSourceName)
+            if (sourceCredit != null && (lyricsResult is LyricsResult.Synced || lyricsResult is LyricsResult.Plain)) {
+                val (label, url) = sourceCredit
+                Text(
+                    text = stringResource(R.string.settings_source_credit_link, label, url),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                    color = extendedColors.greenTextOrIcon,
+                    modifier = Modifier
+                        .clickable { runCatching { uriHandler.openUri(url) } }
+                        .padding(vertical = 4.dp)
+                        .testTag("lyrics_source_attribution_link"),
+                )
             }
 
             when (lyricsResult) {

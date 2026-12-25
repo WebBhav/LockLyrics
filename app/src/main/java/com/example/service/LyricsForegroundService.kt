@@ -1,6 +1,5 @@
 package com.example.service
 
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
@@ -22,6 +21,7 @@ import com.example.data.settings.AppSettings
 import com.example.data.settings.SettingsRepository
 import com.example.domain.sync.SyncEngine
 import com.example.domain.sync.SyncState
+import com.example.ui.lockscreen.LockScreenLyricsActivity
 import com.example.util.PermissionHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -42,35 +42,34 @@ class LyricsForegroundService : Service() {
     private lateinit var nowPlayingRepository: NowPlayingRepository
     private lateinit var controlsRepository: ControlsRepository
     private lateinit var notificationManager: NotificationManager
-    private lateinit var keyguardManager: KeyguardManager
 
     private var collectorJob: Job? = null
     private var pauseGraceStopJob: Job? = null
     private var lastPublishedContent: LyricNotificationContent? = null
     private var lastMinimalSubText: String? = null
     private var latestSettings: AppSettings = AppSettings()
-    private var hasTriggeredFullScreenForCurrentLock = false
-    private var screenReceiverRegistered = false
+    private var isScreenReceiverRegistered = false
 
     private val screenStateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
+        override fun onReceive(context: Context, intent: Intent?) {
             try {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        hasTriggeredFullScreenForCurrentLock = false
-                        maybePostFullScreenLockNotification(
-                            syncState = syncEngine.syncState.value,
+                        if (!::syncEngine.isInitialized) return
+                        attemptLockScreenAutoStart(
+                            context = this@LyricsForegroundService,
+                            trigger = "screen_off",
+                            syncEngine = syncEngine,
                             settings = latestSettings,
-                            forceLockedAssumption = true,
                         )
                     }
+
                     Intent.ACTION_USER_PRESENT -> {
-                        hasTriggeredFullScreenForCurrentLock = false
-                        notificationManager.cancel(LyricsNotificationHelper.NOTIFICATION_ID_FULLSCREEN)
+                        cancelLaunchNotification(this@LyricsForegroundService)
                     }
                 }
             } catch (t: Throwable) {
-                Log.e(TAG, "Error handling screen state broadcast", t)
+                Log.w(TAG, "Error handling screen state broadcast", t)
             }
         }
     }
@@ -84,11 +83,11 @@ class LyricsForegroundService : Service() {
             nowPlayingRepository = container.nowPlayingRepository
             controlsRepository = container.controlsRepository
             notificationManager = getSystemService(NotificationManager::class.java)
-            keyguardManager = getSystemService(KeyguardManager::class.java)
             LyricsNotificationHelper.ensureChannels(this)
-            registerScreenStateReceiver()
+            ensureScreenReceiverRegistered()
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to initialize LyricsForegroundService", t)
+            LockScreenDiagnostics.recordNotificationStatus("Blocked (service init error: ${t.javaClass.simpleName})")
             stopSelf()
         }
     }
@@ -100,34 +99,46 @@ class LyricsForegroundService : Service() {
                 return START_NOT_STICKY
             }
 
+            ensureScreenReceiverRegistered()
+
             when (intent?.action) {
                 LyricsNotificationHelper.ACTION_STOP_SERVICE -> {
-                    stopServiceGracefully()
+                    stopServiceGracefully("Blocked (stopped by user)")
                     return START_NOT_STICKY
                 }
                 LyricsNotificationHelper.ACTION_MEDIA_PREVIOUS -> {
                     controlsRepository.skipToPrevious()
-                    return START_NOT_STICKY
+                    return START_STICKY
                 }
                 LyricsNotificationHelper.ACTION_MEDIA_PLAY_PAUSE -> {
                     val isPlaying = syncEngine.syncState.value.nowPlaying.isPlaying
                     controlsRepository.togglePlayPause(isPlaying)
-                    return START_NOT_STICKY
+                    return START_STICKY
                 }
                 LyricsNotificationHelper.ACTION_MEDIA_NEXT -> {
                     controlsRepository.skipToNext()
-                    return START_NOT_STICKY
+                    return START_STICKY
                 }
             }
 
             val initialState = syncEngine.syncState.value
             val initialContent = formatContent(initialState)
-            val initialNotification = LyricsNotificationHelper.buildLiveLyricsNotification(
-                context = this,
-                content = initialContent,
-                albumArt = initialState.nowPlaying.albumArt,
-                openLockScreenActivityOnTap = latestSettings.lockScreenActivityEnabled,
-            )
+            val initialNotification = if (latestSettings.ongoingNotificationEnabled) {
+                LyricsNotificationHelper.buildLiveLyricsNotification(
+                    context = this,
+                    content = initialContent,
+                    albumArt = initialState.nowPlaying.albumArt,
+                    openLockScreenActivityOnTap = latestSettings.lockScreenActivityEnabled,
+                )
+            } else {
+                val subText = listOf(initialState.nowPlaying.title, initialState.nowPlaying.artist)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                LyricsNotificationHelper.buildMinimalStandbyNotification(
+                    context = this,
+                    songSubText = subText,
+                )
+            }
 
             // Matches android:foregroundServiceType="mediaPlayback" in AndroidManifest.xml
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -143,19 +154,27 @@ class LyricsForegroundService : Service() {
                     initialNotification,
                     fgsType,
                 )
-                lastPublishedContent = initialContent
+                lastPublishedContent = if (latestSettings.ongoingNotificationEnabled) initialContent else null
                 nowPlayingRepository.setForegroundServiceRunning(true)
+                val blockReason = LockScreenDiagnostics.diagnoseNotificationBlockReason(
+                    context = this,
+                    settings = latestSettings,
+                    nowPlaying = initialState.nowPlaying,
+                )
+                LockScreenDiagnostics.recordNotificationStatus(blockReason ?: "Posted")
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to enter foreground state", t)
                 nowPlayingRepository.setForegroundServiceRunning(false)
+                LockScreenDiagnostics.recordNotificationStatus("Blocked (startForeground failed: ${t.javaClass.simpleName})")
                 stopSelf()
                 return START_NOT_STICKY
             }
 
             startCollectingSyncState()
-            START_NOT_STICKY
+            START_STICKY
         } catch (t: Throwable) {
             Log.e(TAG, "Unexpected error in onStartCommand", t)
+            LockScreenDiagnostics.recordNotificationStatus("Blocked (error: ${t.javaClass.simpleName})")
             runCatching { stopSelf() }
             START_NOT_STICKY
         }
@@ -165,12 +184,9 @@ class LyricsForegroundService : Service() {
 
     override fun onDestroy() {
         try {
-            unregisterScreenStateReceiver()
+            unregisterScreenReceiver()
             pauseGraceStopJob?.cancel()
             collectorJob?.cancel()
-            if (::notificationManager.isInitialized) {
-                notificationManager.cancel(LyricsNotificationHelper.NOTIFICATION_ID_FULLSCREEN)
-            }
             if (::nowPlayingRepository.isInitialized) {
                 nowPlayingRepository.setForegroundServiceRunning(false)
             }
@@ -180,6 +196,33 @@ class LyricsForegroundService : Service() {
         } finally {
             super.onDestroy()
         }
+    }
+
+    private fun ensureScreenReceiverRegistered() {
+        if (isScreenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            isScreenReceiverRegistered = true
+        }.onFailure { t ->
+            Log.w(TAG, "Failed to register screen state receiver", t)
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!isScreenReceiverRegistered) return
+        runCatching {
+            unregisterReceiver(screenStateReceiver)
+        }
+        isScreenReceiverRegistered = false
     }
 
     private fun startCollectingSyncState() {
@@ -196,34 +239,38 @@ class LyricsForegroundService : Service() {
                     latestSettings = settings
 
                     if (!settings.ongoingNotificationEnabled && !settings.lockScreenActivityEnabled) {
-                        stopServiceGracefully()
+                        stopServiceGracefully("Blocked (both notification and auto-start are off)")
                         return@collect
                     }
 
                     val track = syncState.nowPlaying
                     if (!track.hasTrack) {
-                        stopServiceGracefully()
+                        stopServiceGracefully("Blocked (no active track)")
                         return@collect
                     }
 
                     if (track.isPlaying) {
                         pauseGraceStopJob?.cancel()
                         pauseGraceStopJob = null
-                        maybePostFullScreenLockNotification(
-                            syncState = syncState,
-                            settings = settings,
-                            forceLockedAssumption = false,
-                        )
                     } else if (pauseGraceStopJob == null) {
                         pauseGraceStopJob = serviceScope.launch {
                             delay(PAUSE_GRACE_PERIOD_MS)
                             if (!syncEngine.syncState.value.nowPlaying.isPlaying) {
-                                stopServiceGracefully()
+                                stopServiceGracefully("Blocked (paused over 65 s)")
                             }
                         }
                     }
 
+                    val blockReason = LockScreenDiagnostics.diagnoseNotificationBlockReason(
+                        context = this@LyricsForegroundService,
+                        settings = settings,
+                        nowPlaying = track,
+                    )
+
                     if (!PermissionHelper.areNotificationsEnabled(this@LyricsForegroundService)) {
+                        LockScreenDiagnostics.recordNotificationStatus(
+                            blockReason ?: "Blocked (App notifications disabled)"
+                        )
                         return@collect
                     }
 
@@ -239,13 +286,21 @@ class LyricsForegroundService : Service() {
                                 albumArt = track.albumArt,
                                 openLockScreenActivityOnTap = settings.lockScreenActivityEnabled,
                             )
-                            safeNotify(
+                            val posted = safeNotify(
                                 LyricsNotificationHelper.NOTIFICATION_ID_LIVE,
                                 updatedNotification,
                             )
+                            if (posted) {
+                                LockScreenDiagnostics.recordNotificationStatus(blockReason ?: "Posted")
+                            }
+                        } else if (blockReason != null) {
+                            LockScreenDiagnostics.recordNotificationStatus(blockReason)
+                        } else {
+                            LockScreenDiagnostics.recordNotificationStatus("Posted")
                         }
                     } else {
                         lastPublishedContent = null
+                        LockScreenDiagnostics.recordNotificationStatus("Blocked (Lyric notification setting is off)")
                         val minimalSubText = listOf(track.title, track.artist)
                             .filter { it.isNotBlank() }
                             .joinToString(" · ")
@@ -266,62 +321,24 @@ class LyricsForegroundService : Service() {
                 throw ce
             } catch (t: Throwable) {
                 Log.e(TAG, "Error collecting sync state in LyricsForegroundService", t)
+                LockScreenDiagnostics.recordNotificationStatus("Blocked (collector error: ${t.javaClass.simpleName})")
             }
         }
     }
 
-    private fun maybePostFullScreenLockNotification(
-        syncState: SyncState,
-        settings: AppSettings,
-        forceLockedAssumption: Boolean,
-    ) {
-        if (!settings.lockScreenActivityEnabled) return
-        if (!syncState.nowPlaying.isPlaying || !syncState.nowPlaying.hasTrack) return
-        if (!PermissionHelper.areNotificationsEnabled(this)) return
-
-        val isLocked = forceLockedAssumption || keyguardManager.isKeyguardLocked
-        if (!isLocked || hasTriggeredFullScreenForCurrentLock) return
-
-        hasTriggeredFullScreenForCurrentLock = true
-        val allowFsi = PermissionHelper.isFullScreenIntentAllowed(this)
-        val notification = LyricsNotificationHelper.buildFullScreenLaunchNotification(
-            context = this,
-            trackTitle = syncState.nowPlaying.title,
-            trackArtist = syncState.nowPlaying.artist,
-            albumArt = syncState.nowPlaying.albumArt,
-            allowFullScreenIntent = allowFsi,
-        )
-        safeNotify(LyricsNotificationHelper.NOTIFICATION_ID_FULLSCREEN, notification)
-    }
-
-    private fun safeNotify(notificationId: Int, notification: Notification) {
-        if (!PermissionHelper.areNotificationsEnabled(this)) return
-        try {
+    private fun safeNotify(notificationId: Int, notification: Notification): Boolean {
+        if (!PermissionHelper.areNotificationsEnabled(this)) {
+            LockScreenDiagnostics.recordNotificationStatus("Blocked (App notifications disabled)")
+            return false
+        }
+        return try {
             notificationManager.notify(notificationId, notification)
+            true
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to post notification id=$notificationId", t)
+            LockScreenDiagnostics.recordNotificationStatus("Blocked (notify error: ${t.javaClass.simpleName})")
+            false
         }
-    }
-
-    private fun registerScreenStateReceiver() {
-        if (screenReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }
-        ContextCompat.registerReceiver(
-            this,
-            screenStateReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        screenReceiverRegistered = true
-    }
-
-    private fun unregisterScreenStateReceiver() {
-        if (!screenReceiverRegistered) return
-        runCatching { unregisterReceiver(screenStateReceiver) }
-        screenReceiverRegistered = false
     }
 
     private fun formatContent(syncState: SyncState): LyricNotificationContent {
@@ -333,16 +350,16 @@ class LyricsForegroundService : Service() {
         )
     }
 
-    private fun stopServiceGracefully() {
+    private fun stopServiceGracefully(reasonStatus: String) {
         try {
             pauseGraceStopJob?.cancel()
             collectorJob?.cancel()
-            if (::notificationManager.isInitialized) {
-                notificationManager.cancel(LyricsNotificationHelper.NOTIFICATION_ID_FULLSCREEN)
-            }
+            unregisterScreenReceiver()
             if (::nowPlayingRepository.isInitialized) {
                 nowPlayingRepository.setForegroundServiceRunning(false)
             }
+            LockScreenDiagnostics.recordNotificationStatus(reasonStatus)
+            cancelLaunchNotification(this)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         } catch (t: Throwable) {
@@ -352,17 +369,24 @@ class LyricsForegroundService : Service() {
 
     companion object {
         private const val TAG = "LyricsForegroundService"
-        private const val PAUSE_GRACE_PERIOD_MS = 15_000L
+        private const val PAUSE_GRACE_PERIOD_MS = 65_000L
 
         fun start(context: Context) {
             if (!PermissionHelper.areNotificationsEnabled(context)) {
-                Log.w(TAG, "Skipping foreground service start: notifications not enabled or POST_NOTIFICATIONS denied")
+                val reason = if (!PermissionHelper.isPostNotificationsGranted(context)) {
+                    "Blocked (POST_NOTIFICATIONS denied)"
+                } else {
+                    "Blocked (App notifications disabled)"
+                }
+                LockScreenDiagnostics.recordNotificationStatus(reason)
+                Log.w(TAG, "Skipping foreground service start: $reason")
                 return
             }
             val intent = Intent(context, LyricsForegroundService::class.java)
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (t: Throwable) {
+                LockScreenDiagnostics.recordNotificationStatus("Blocked (start error: ${t.javaClass.simpleName})")
                 Log.w(TAG, "Unable to start LyricsForegroundService: ${t.message}", t)
             }
         }
@@ -373,6 +397,142 @@ class LyricsForegroundService : Service() {
                 context.stopService(intent)
             } catch (t: Throwable) {
                 Log.w(TAG, "Unable to stop LyricsForegroundService: ${t.message}", t)
+            }
+        }
+
+        fun cancelLaunchNotification(context: Context) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.cancel(LyricsNotificationHelper.NOTIFICATION_ID_LAUNCH)
+            }
+        }
+
+        /**
+         * Shared auto-start code path used by both ACTION_SCREEN_OFF and the Setup card's
+         * "Test lock-screen start" button (after its 5 s countdown).
+         * Never removes the ongoing lyric notification (NOTIFICATION_ID_LIVE).
+         */
+        fun attemptLockScreenAutoStart(
+            context: Context,
+            trigger: String,
+            syncEngine: SyncEngine?,
+            settings: AppSettings,
+        ) {
+            val state = syncEngine?.syncState?.value
+            val track = state?.nowPlaying
+
+            if (!settings.lockScreenActivityEnabled) {
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "none",
+                    result = "skipped",
+                    reason = "$trigger (auto-start setting off)",
+                )
+                return
+            }
+
+            if (track == null || !track.hasTrack || !track.isPlaying) {
+                val why = if (track == null || !track.hasTrack) "no active track" else "playback paused"
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "none",
+                    result = "skipped",
+                    reason = "$trigger ($why)",
+                )
+                return
+            }
+
+            if (!settings.isPackageAllowed(track.packageName)) {
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "none",
+                    result = "skipped",
+                    reason = "$trigger (app not in allowlist)",
+                )
+                return
+            }
+
+            val activityIntent = Intent(context, LockScreenLyricsActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(LyricsNotificationHelper.EXTRA_FROM_AUTO_START, true)
+            }
+
+            val canTryDirectLaunch = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                PermissionHelper.canDrawOverlays(context)
+
+            // 1. Try direct startActivity first when allowed.
+            if (canTryDirectLaunch) {
+                val directError = try {
+                    context.startActivity(activityIntent)
+                    null
+                } catch (t: Throwable) {
+                    t.javaClass.simpleName
+                }
+                if (directError == null) {
+                    LockScreenDiagnostics.recordAutoStart(
+                        method = "direct startActivity",
+                        result = "sent",
+                        reason = trigger,
+                    )
+                    return
+                }
+                // Direct launch threw; fall through to full-screen-intent fallback.
+                postFullScreenFallback(
+                    context = context,
+                    songSubText = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                    reason = "$trigger (direct failed: $directError)",
+                )
+                return
+            }
+
+            // 2. Fallback: post full-screen-intent notification on separate IMPORTANCE_HIGH channel.
+            postFullScreenFallback(
+                context = context,
+                songSubText = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                reason = "$trigger (no overlay permission for direct launch)",
+            )
+        }
+
+        private fun postFullScreenFallback(
+            context: Context,
+            songSubText: String,
+            reason: String,
+        ) {
+            if (!PermissionHelper.areNotificationsEnabled(context)) {
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "full-screen intent",
+                    result = "blocked",
+                    reason = "$reason (notifications disabled)",
+                )
+                return
+            }
+            if (!PermissionHelper.isFullScreenIntentAllowed(context)) {
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "full-screen intent",
+                    result = "blocked",
+                    reason = "$reason (FSI permission denied)",
+                )
+                return
+            }
+            runCatching {
+                LyricsNotificationHelper.ensureChannels(context)
+                val nm = context.getSystemService(NotificationManager::class.java)
+                val notification = LyricsNotificationHelper.buildLaunchFullScreenNotification(
+                    context = context,
+                    songSubText = songSubText,
+                )
+                nm?.notify(LyricsNotificationHelper.NOTIFICATION_ID_LAUNCH, notification)
+            }.onSuccess {
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "full-screen intent",
+                    result = "posted",
+                    reason = reason,
+                )
+            }.onFailure { t ->
+                LockScreenDiagnostics.recordAutoStart(
+                    method = "full-screen intent",
+                    result = "failed",
+                    reason = "$reason (${t.javaClass.simpleName})",
+                )
             }
         }
     }

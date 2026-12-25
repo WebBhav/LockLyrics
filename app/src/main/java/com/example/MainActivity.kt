@@ -317,6 +317,7 @@ private fun LockLyricsHomeShell(
                             depthDustEnabled = depthDustActive,
                             controlActions = previewControlActions,
                             onRetry = { debugViewModel.retryCurrentSongLyrics() },
+                            onDefaultPageChange = { debugViewModel.setDefaultLyricsPage(it) },
                         )
                         HomeTab.SETTINGS -> SettingsScreen(
                             viewModel = settingsViewModel,
@@ -377,6 +378,7 @@ private fun LockLyricsHomeShell(
                             depthDustEnabled = depthDustActive,
                             controlActions = previewControlActions,
                             onRetry = { debugViewModel.retryCurrentSongLyrics() },
+                            onDefaultPageChange = { debugViewModel.setDefaultLyricsPage(it) },
                         )
                         HomeTab.SETTINGS -> SettingsScreen(
                             viewModel = settingsViewModel,
@@ -396,6 +398,7 @@ private fun InAppLyricsPreview(
     depthDustEnabled: Boolean,
     controlActions: LyricsControlActions,
     onRetry: () -> Unit,
+    onDefaultPageChange: (com.example.data.settings.LyricsPage) -> Unit,
 ) {
     when (state.settings.lyricsStyle) {
         LyricsStyle.WORD_BY_WORD -> {
@@ -408,6 +411,12 @@ private fun InAppLyricsPreview(
                 wordsOnScreen = state.settings.wordsOnScreen,
                 depthDustEnabled = depthDustEnabled,
                 tiltParallaxEnabled = state.settings.tiltParallaxEnabled,
+                defaultPage = state.settings.defaultLyricsPage,
+                onDefaultPageChange = onDefaultPageChange,
+                breakMinMs = state.settings.breakMinMs,
+                breakDiagnosticsEnabled = state.settings.breakDiagnosticsEnabled,
+                constellationPageEnabled = state.settings.constellationPageEnabled,
+                constellationTwinkleEnabled = state.settings.constellationTwinkleEnabled,
             )
         }
 
@@ -421,6 +430,8 @@ private fun InAppLyricsPreview(
                 edgeGlowEnabled = edgeGlowEnabled,
                 cornerRadiusDp = state.settings.cornerRadiusDp,
                 tapToRevealControls = false,
+                defaultPage = state.settings.defaultLyricsPage,
+                onDefaultPageChange = onDefaultPageChange,
             )
         }
     }

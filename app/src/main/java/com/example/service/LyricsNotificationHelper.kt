@@ -102,19 +102,21 @@ object LyricsNotificationFormatter {
 object LyricsNotificationHelper {
 
     const val CHANNEL_LIVE_LYRICS = "lock_lyrics_live_channel"
-    const val CHANNEL_FULLSCREEN_LYRICS = "lock_lyrics_fullscreen_channel"
+    const val CHANNEL_LAUNCH = "lock_lyrics_launch_channel"
+    private const val LEGACY_CHANNEL_FULLSCREEN_LYRICS = "lock_lyrics_fullscreen_channel"
     const val NOTIFICATION_ID_LIVE = 4001
-    const val NOTIFICATION_ID_FULLSCREEN = 4002
+    const val NOTIFICATION_ID_LAUNCH = 4002
 
     const val EXTRA_OPEN_LYRICS = "com.example.extra.OPEN_LYRICS"
     const val EXTRA_OPEN_SETTINGS = "com.example.extra.OPEN_SETTINGS"
+    const val EXTRA_FROM_AUTO_START = "com.example.extra.FROM_AUTO_START"
     const val ACTION_STOP_SERVICE = "com.example.action.STOP_LYRICS_SERVICE"
     const val ACTION_MEDIA_PREVIOUS = "com.example.action.MEDIA_PREVIOUS"
     const val ACTION_MEDIA_PLAY_PAUSE = "com.example.action.MEDIA_PLAY_PAUSE"
     const val ACTION_MEDIA_NEXT = "com.example.action.MEDIA_NEXT"
 
     fun ensureChannels(context: Context) {
-        val nm = context.getSystemService(NotificationManager::class.java)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
 
         val liveChannel = NotificationChannel(
             CHANNEL_LIVE_LYRICS,
@@ -129,12 +131,14 @@ object LyricsNotificationHelper {
             setSound(null, null)
         }
 
-        val fullScreenChannel = NotificationChannel(
-            CHANNEL_FULLSCREEN_LYRICS,
-            context.getString(R.string.notif_channel_fullscreen_name),
+        // Separate IMPORTANCE_HIGH channel strictly for the full-screen-intent launch fallback
+        // so the ongoing lyric notification channel stays IMPORTANCE_LOW.
+        val launchChannel = NotificationChannel(
+            CHANNEL_LAUNCH,
+            context.getString(R.string.notif_channel_launch_name),
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = context.getString(R.string.notif_channel_fullscreen_desc)
+            description = context.getString(R.string.notif_channel_launch_desc)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
             enableLights(false)
@@ -143,7 +147,8 @@ object LyricsNotificationHelper {
         }
 
         nm.createNotificationChannel(liveChannel)
-        nm.createNotificationChannel(fullScreenChannel)
+        nm.createNotificationChannel(launchChannel)
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_FULLSCREEN_LYRICS) }
     }
 
     fun buildLiveLyricsNotification(
@@ -153,7 +158,7 @@ object LyricsNotificationHelper {
         openLockScreenActivityOnTap: Boolean,
     ): Notification {
         val tapPendingIntent = if (openLockScreenActivityOnTap) {
-            createLockScreenPendingIntent(context)
+            createLockScreenPendingIntent(context, fromAutoStart = false)
         } else {
             createOpenLyricsPendingIntent(context)
         }
@@ -213,6 +218,36 @@ object LyricsNotificationHelper {
         return builder.build()
     }
 
+    /**
+     * Separate IMPORTANCE_HIGH full-screen-intent launch fallback notification.
+     * Posted on [CHANNEL_LAUNCH] / [NOTIFICATION_ID_LAUNCH] so it never replaces or removes
+     * the ongoing lyric notification ([NOTIFICATION_ID_LIVE]).
+     */
+    fun buildLaunchFullScreenNotification(
+        context: Context,
+        songSubText: String,
+    ): Notification {
+        val fullScreenPendingIntent = createLockScreenPendingIntent(
+            context = context,
+            fromAutoStart = true,
+            requestCode = 107,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_LAUNCH)
+            .setSmallIcon(R.drawable.ic_stat_lyrics)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(songSubText.ifBlank { context.getString(R.string.notif_fullscreen_tap_hint) })
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setContentIntent(fullScreenPendingIntent)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .build()
+    }
+
     private fun createServiceActionPendingIntent(
         context: Context,
         action: String,
@@ -254,7 +289,7 @@ object LyricsNotificationHelper {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
-            .setContentIntent(createLockScreenPendingIntent(context))
+            .setContentIntent(createLockScreenPendingIntent(context, fromAutoStart = false))
             .addAction(
                 0,
                 context.getString(R.string.notif_action_stop),
@@ -263,52 +298,18 @@ object LyricsNotificationHelper {
             .build()
     }
 
-    /**
-     * Builds the high-priority full-screen intent notification that surfaces
-     * [LockScreenLyricsActivity] over the lock screen when music is playing.
-     */
-    fun buildFullScreenLaunchNotification(
+    fun createLockScreenPendingIntent(
         context: Context,
-        trackTitle: String,
-        trackArtist: String,
-        albumArt: Bitmap?,
-        allowFullScreenIntent: Boolean,
-    ): Notification {
-        val lockScreenPendingIntent = createLockScreenPendingIntent(context)
-        val subText = listOf(trackTitle, trackArtist).filter { it.isNotBlank() }.joinToString(" · ")
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_FULLSCREEN_LYRICS)
-            .setSmallIcon(R.drawable.ic_stat_lyrics)
-            .setContentTitle(trackTitle.ifBlank { context.getString(R.string.app_name) })
-            .setContentText(context.getString(R.string.notif_fullscreen_tap_hint))
-            .setSubText(subText.takeIf { it.isNotBlank() })
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setShowWhen(false)
-            .setContentIntent(lockScreenPendingIntent)
-
-        if (allowFullScreenIntent) {
-            builder.setFullScreenIntent(lockScreenPendingIntent, true)
-        }
-
-        if (albumArt != null) {
-            builder.setLargeIcon(albumArt)
-        }
-
-        return builder.build()
-    }
-
-    fun createLockScreenPendingIntent(context: Context): PendingIntent {
+        fromAutoStart: Boolean = false,
+        requestCode: Int = 103,
+    ): PendingIntent {
         val intent = Intent(context, LockScreenLyricsActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_FROM_AUTO_START, fromAutoStart)
         }
         return PendingIntent.getActivity(
             context,
-            103,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

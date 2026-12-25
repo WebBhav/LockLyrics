@@ -54,6 +54,7 @@ private data class TrackKey(
     val artist: String,
     val album: String,
     val durationMs: Long,
+    val isrc: String = "",
 ) {
     val songKey: String
         get() = TitleCleaner.buildSongKey(title, artist, durationMs)
@@ -87,22 +88,35 @@ class SyncEngine(
                 artist = track.artist,
                 album = track.album,
                 durationMs = track.durationMs,
+                isrc = track.isrc,
             )
         }
         .distinctUntilChanged()
 
-    private val fallbackEnabledFlow = settingsRepository.settings
-        .map { it.fallbackLyricsEnabled }
+    private data class ProviderPrefs(
+        val fallbackEnabled: Boolean,
+        val enabledIds: Set<String>,
+        val orderIds: List<String>,
+    )
+
+    private val providerPrefsFlow = settingsRepository.settings
+        .map {
+            ProviderPrefs(
+                fallbackEnabled = it.fallbackLyricsEnabled,
+                enabledIds = it.enabledProviders,
+                orderIds = it.providerOrder,
+            )
+        }
         .distinctUntilChanged()
 
     private val lyricsFlow = combine(
         trackKeyFlow,
-        fallbackEnabledFlow,
+        providerPrefsFlow,
         refetchTrigger.onStart { emit(RefetchRequest(targetSongKey = null, nonce = 0L)) },
-    ) { key, fallbackEnabled, request ->
-        Triple(key, fallbackEnabled, request)
+    ) { key, prefs, request ->
+        Triple(key, prefs, request)
     }
-        .flatMapLatest { (key, fallbackEnabled, request) ->
+        .flatMapLatest { (key, prefs, request) ->
             flow {
                 if (key.title.isBlank()) {
                     emit(LyricsResult.Idle)
@@ -120,8 +134,11 @@ class SyncEngine(
                             artist = key.artist,
                             album = key.album,
                             durationMs = key.durationMs,
-                            fallbackEnabled = fallbackEnabled,
+                            fallbackEnabled = prefs.fallbackEnabled,
                             forceRefresh = shouldForceRefresh,
+                            isrc = key.isrc,
+                            enabledProviderIds = prefs.enabledIds,
+                            providerOrder = prefs.orderIds,
                         )
                     )
                 }
@@ -249,8 +266,24 @@ class SyncEngine(
             return when (result) {
                 is LyricsResult.Synced -> {
                     val cleanedLines = result.lines.mapNotNull { line ->
-                        val cleaned = LyricSanitizer.clean(line.text, mode)
-                        if (cleaned.isNullOrBlank()) null else line.copy(text = cleaned)
+                        if (line.words.isNotEmpty()) {
+                            val cleanedWords = line.words.mapNotNull { word ->
+                                val cleanedWordText = LyricSanitizer.clean(word.text, mode)
+                                if (cleanedWordText.isNullOrBlank()) null else word.copy(text = cleanedWordText)
+                            }
+                            if (cleanedWords.isEmpty()) {
+                                val fallbackText = LyricSanitizer.clean(line.text, mode)
+                                if (fallbackText.isNullOrBlank()) null else line.copy(text = fallbackText, words = emptyList())
+                            } else {
+                                line.copy(
+                                    text = cleanedWords.joinToString(" ") { it.text },
+                                    words = cleanedWords,
+                                )
+                            }
+                        } else {
+                            val cleaned = LyricSanitizer.clean(line.text, mode)
+                            if (cleaned.isNullOrBlank()) null else line.copy(text = cleaned)
+                        }
                     }
                     result.copy(lines = cleanedLines)
                 }

@@ -14,6 +14,7 @@ data class NowPlaying(
     val lastPositionUpdateTime: Long = 0L,
     val playbackSpeed: Float = 1f,
     val albumArt: Bitmap? = null,
+    val isrc: String = "",
 ) {
     val hasTrack: Boolean
         get() = title.isNotBlank()

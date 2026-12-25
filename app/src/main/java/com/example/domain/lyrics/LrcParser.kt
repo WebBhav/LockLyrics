@@ -3,7 +3,12 @@ package com.example.domain.lyrics
 data class LyricLine(
     val timeMs: Long,
     val text: String,
-)
+    val endTimeMs: Long? = null,
+    val words: List<LyricWord> = emptyList(),
+) {
+    val hasWordTiming: Boolean
+        get() = words.isNotEmpty()
+}
 
 object LrcParser {
 

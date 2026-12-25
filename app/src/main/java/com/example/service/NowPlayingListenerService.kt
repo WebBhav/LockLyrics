@@ -58,7 +58,8 @@ class NowPlayingListenerService :
                 try {
                     container.settingsRepository.settings.collect { updated ->
                         currentSettings = updated
-                        evaluateAndPublishActiveSession(allowStartForegroundService = false)
+                        val anyEnabled = updated.ongoingNotificationEnabled || updated.lockScreenActivityEnabled
+                        evaluateAndPublishActiveSession(allowStartForegroundService = anyEnabled)
                     }
                 } catch (ce: CancellationException) {
                     throw ce
@@ -76,8 +77,8 @@ class NowPlayingListenerService :
             super.onListenerConnected()
             nowPlayingRepository?.setListenerConnected(true)
             registerActiveSessionsListener()
-            // Never start the foreground service from onListenerConnected
-            refreshActiveSessions(allowStartForegroundService = false)
+            // Start foreground service if music is already playing when listener connects/rebinds
+            refreshActiveSessions(allowStartForegroundService = true)
         } catch (t: Throwable) {
             Log.e(TAG, "Error in onListenerConnected", t)
         }
@@ -396,6 +397,13 @@ class NowPlayingListenerService :
         val lastUpdateTime = if (rawUpdateTime > 0L) rawUpdateTime else SystemClock.elapsedRealtime()
         val speed = state?.playbackSpeed?.takeIf { it > 0f } ?: if (isPlaying) 1f else 0f
 
+        val isrc = runCatching {
+            meta?.getString("android.media.metadata.ISRC")
+                ?: meta?.getString("isrc")
+                ?: meta?.getString("ISRC")
+                ?: ""
+        }.getOrDefault("").trim()
+
         return NowPlaying(
             packageName = runCatching { packageName }.getOrNull().orEmpty(),
             title = title,
@@ -407,6 +415,7 @@ class NowPlayingListenerService :
             lastPositionUpdateTime = lastUpdateTime,
             playbackSpeed = speed,
             albumArt = albumArt,
+            isrc = isrc,
         )
     }
 

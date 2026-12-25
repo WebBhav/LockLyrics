@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
@@ -35,13 +37,13 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,10 +67,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,13 +80,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.lyrics.LrcMuxProvider
+import com.example.data.lyrics.LyricsCatalog
 import com.example.data.lyrics.ProviderResult
 import com.example.data.lyrics.ProviderTestOutcome
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.data.settings.AppSettings
 import com.example.data.settings.LyricsStyle
 import com.example.data.settings.ThemeMode
+import com.example.domain.lyrics.TimingQuality
 import com.example.domain.lyrics.PunctuationMode
 import com.example.ui.lockscreen.LockScreenLyricsActivity
 import com.example.ui.theme.LocalExtendedColors
@@ -216,39 +221,33 @@ fun SettingsScreen(
                                 )
                             }
 
-                            if (state.settings.lockScreenActivityEnabled && !state.permissions.fullScreenIntentAllowed) {
+                            if (state.settings.lockScreenActivityEnabled) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = extendedColors.statusPending.copy(alpha = 0.14f),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_lockscreen_policy_note"),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                        verticalAlignment = Alignment.Top,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.WarningAmber,
+                                            imageVector = Icons.Rounded.Info,
                                             contentDescription = null,
-                                            tint = extendedColors.statusPending,
-                                            modifier = Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .padding(top = 2.dp)
+                                                .size(18.dp),
                                         )
                                         Text(
-                                            text = stringResource(R.string.settings_fsi_warning),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            text = stringResource(R.string.settings_lockscreen_policy_note),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        SpotifyPrimaryButton(
-                                            onClick = { PermissionHelper.openFullScreenIntentSettings(context) },
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                            modifier = Modifier.testTag("settings_grant_fsi_button"),
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.action_grant),
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -544,6 +543,101 @@ fun SettingsScreen(
                                     },
                                     colors = spotifySwitchColors(),
                                     modifier = Modifier.testTag("settings_ongoing_notif_switch"),
+                                )
+                            }
+
+                            HorizontalDivider(color = extendedColors.divider)
+
+                            // Break delay before showing Music Card (6 s to 30 s, default 10 s, 1 s steps)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_break_delay_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                    )
+                                    Text(
+                                        text = "${state.settings.breakMinSeconds} s",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = extendedColors.greenTextOrIcon,
+                                        modifier = Modifier.testTag("break_delay_value"),
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.settings_break_delay_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Slider(
+                                    value = state.settings.breakMinSeconds.toFloat(),
+                                    onValueChange = { raw ->
+                                        viewModel.setBreakMinSeconds(raw.roundToInt())
+                                    },
+                                    valueRange = AppSettings.MIN_BREAK_SECONDS.toFloat()..AppSettings.MAX_BREAK_SECONDS.toFloat(),
+                                    steps = (AppSettings.MAX_BREAK_SECONDS - AppSettings.MIN_BREAK_SECONDS - 1),
+                                    colors = spotifySliderColors(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("break_delay_slider"),
+                                )
+                            }
+
+                            HorizontalDivider(color = extendedColors.divider)
+
+                            // Constellation page: Auto / Off
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_constellation_page_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                SpotifyPillSelector(
+                                    options = listOf(
+                                        true to stringResource(R.string.constellation_page_auto),
+                                        false to stringResource(R.string.constellation_page_off),
+                                    ),
+                                    selected = state.settings.constellationPageEnabled,
+                                    onSelect = { viewModel.setConstellationPageEnabled(it) },
+                                    optionTestTag = { if (it) "constellation_page_auto" else "constellation_page_off" },
+                                    modifier = Modifier.testTag("constellation_page_selector"),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_constellation_page_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            HorizontalDivider(color = extendedColors.divider)
+
+                            // Constellation twinkle: On / Off
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_constellation_twinkle_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                SpotifyPillSelector(
+                                    options = listOf(
+                                        true to stringResource(R.string.edge_glow_on),
+                                        false to stringResource(R.string.edge_glow_off),
+                                    ),
+                                    selected = state.settings.constellationTwinkleEnabled,
+                                    onSelect = { viewModel.setConstellationTwinkleEnabled(it) },
+                                    optionTestTag = { if (it) "constellation_twinkle_on" else "constellation_twinkle_off" },
+                                    modifier = Modifier.testTag("constellation_twinkle_selector"),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_constellation_twinkle_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -1090,16 +1184,65 @@ fun SettingsScreen(
                         }
 
                         AnimatedVisibility(visible = advancedExpanded) {
-                            LyricsSourcesCard(
-                                providers = state.configuredProviders,
-                                fallbackEnabled = state.settings.fallbackLyricsEnabled,
-                                hasActiveSong = state.activeSongKey.isNotBlank(),
-                                isTesting = state.isTestingProviders,
-                                testTrackLabel = state.providerTestTrackLabel,
-                                testResults = state.providerTestResults,
-                                onToggleFallback = { viewModel.setFallbackLyricsEnabled(it) },
-                                onTestCurrentSong = { viewModel.testProvidersWithCurrentSong() },
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_break_diagnostics_card"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = spotifyCardColors(),
+                                    elevation = spotifyCardElevation(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.settings_break_diagnostics_title),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.settings_break_diagnostics_desc),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = state.settings.breakDiagnosticsEnabled,
+                                            onCheckedChange = { viewModel.setBreakDiagnosticsEnabled(it) },
+                                            colors = spotifySwitchColors(),
+                                            modifier = Modifier.testTag("settings_break_diagnostics_switch"),
+                                        )
+                                    }
+                                }
+
+                                LyricsSourcesCard(
+                                    enabledProviderIds = state.settings.enabledProviders,
+                                    providerOrder = state.settings.providerOrder,
+                                    activeSourceName = state.activeSourceName,
+                                    activeTimingQuality = state.activeTimingQuality,
+                                    activeWordTimingReal = state.activeWordTimingReal,
+                                    activeFromCache = state.activeFromCache,
+                                    hasActiveSong = state.activeSongKey.isNotBlank(),
+                                    isTesting = state.isTestingProviders,
+                                    testTrackLabel = state.providerTestTrackLabel,
+                                    testResults = state.providerTestResults,
+                                    onToggleProvider = { viewModel.toggleProviderEnabled(it) },
+                                    onMoveProviderUp = { viewModel.moveProviderUp(it) },
+                                    onMoveProviderDown = { viewModel.moveProviderDown(it) },
+                                    onTestCurrentSong = { viewModel.testProvidersWithCurrentSong() },
+                                )
+                            }
                         }
                     }
                 }
@@ -1110,16 +1253,26 @@ fun SettingsScreen(
 
 @Composable
 private fun LyricsSourcesCard(
-    providers: List<String>,
-    fallbackEnabled: Boolean,
+    enabledProviderIds: Set<String>,
+    providerOrder: List<String>,
+    activeSourceName: String,
+    activeTimingQuality: TimingQuality,
+    activeWordTimingReal: Boolean,
+    activeFromCache: Boolean,
     hasActiveSong: Boolean,
     isTesting: Boolean,
     testTrackLabel: String,
     testResults: List<ProviderTestOutcome>,
-    onToggleFallback: (Boolean) -> Unit,
+    onToggleProvider: (String) -> Unit,
+    onMoveProviderUp: (String) -> Unit,
+    onMoveProviderDown: (String) -> Unit,
     onTestCurrentSong: () -> Unit,
 ) {
     val extendedColors = LocalExtendedColors.current
+    val uriHandler = LocalUriHandler.current
+    val normalizedOrder = LyricsCatalog.normalizeOrder(providerOrder)
+    val orderedDescriptors = normalizedOrder.mapNotNull { id -> LyricsCatalog.descriptorFor(id) }
+    val resultsById = testResults.associateBy { it.providerId.lowercase() }
 
     Card(
         modifier = Modifier
@@ -1150,95 +1303,186 @@ private fun LyricsSourcesCard(
                 )
             }
 
-            // Fallback lyrics source: On / Off (default On)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+            if (hasActiveSong && activeSourceName.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = extendedColors.elevatedSurface,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_fallback_source_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_fallback_source_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        val timingSummary = when (activeTimingQuality) {
+                            TimingQuality.WORD -> if (activeWordTimingReal) {
+                                stringResource(R.string.settings_timing_word_real)
+                            } else {
+                                stringResource(R.string.settings_timing_word_estimated)
+                            }
+                            TimingQuality.LINE -> stringResource(R.string.settings_timing_line_estimated)
+                            TimingQuality.PLAIN -> stringResource(R.string.provider_result_plain)
+                            TimingQuality.NONE -> stringResource(R.string.provider_result_not_found)
+                        }
+                        val cacheSuffix = if (activeFromCache) " · Cache" else ""
+                        Text(
+                            text = stringResource(
+                                R.string.settings_active_source_summary,
+                                activeSourceName,
+                                cacheSuffix,
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = extendedColors.greenTextOrIcon,
+                        )
+                        Text(
+                            text = timingSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val attribution = LyricsCatalog.attributionForSourceName(activeSourceName)
+                        if (attribution != null) {
+                            val (label, url) = attribution
+                            Text(
+                                text = stringResource(R.string.settings_source_credit_link, label, url),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    textDecoration = TextDecoration.Underline,
+                                ),
+                                color = extendedColors.greenTextOrIcon,
+                                modifier = Modifier
+                                    .clickable { runCatching { uriHandler.openUri(url) } }
+                                    .padding(vertical = 8.dp)
+                                    .heightIn(min = 32.dp)
+                                    .testTag("active_source_attribution_link"),
+                            )
+                        }
+                    }
                 }
-                Switch(
-                    checked = fallbackEnabled,
-                    onCheckedChange = onToggleFallback,
-                    colors = spotifySwitchColors(),
-                    modifier = Modifier.testTag("settings_fallback_source_switch"),
-                )
             }
 
-            HorizontalDivider(color = extendedColors.divider)
+            Text(
+                text = stringResource(R.string.settings_sources_priority_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-            // Provider list with live test results
-            val resultsByProvider = testResults.associateBy { it.providerName }
+            // Active / available providers with enable switch and priority controls
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                providers.forEachIndexed { idx, providerName ->
-                    val isFallback = idx > 0 || providerName == LrcMuxProvider.PROVIDER_NAME
-                    val isEnabled = !isFallback || fallbackEnabled
-                    val testOutcome = resultsByProvider[providerName]
+                orderedDescriptors.forEachIndexed { idx, descriptor ->
+                    val isEnabled = descriptor.id in enabledProviderIds
+                    val testOutcome = resultsById[descriptor.id.lowercase()]
+                        ?: testResults.firstOrNull { it.providerName.equals(descriptor.displayName, ignoreCase = true) }
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = extendedColors.elevatedSurface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("provider_row_${providerName.lowercase()}"),
+                            .testTag("provider_row_${descriptor.id}"),
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. ${descriptor.displayName}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = descriptor.timingBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extendedColors.greenTextOrIcon,
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onMoveProviderUp(descriptor.id) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.testTag("provider_up_${descriptor.id}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowUpward,
+                                            contentDescription = stringResource(R.string.cd_move_provider_up, descriptor.displayName),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveProviderDown(descriptor.id) },
+                                        enabled = idx < orderedDescriptors.lastIndex,
+                                        modifier = Modifier.testTag("provider_down_${descriptor.id}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDownward,
+                                            contentDescription = stringResource(R.string.cd_move_provider_down, descriptor.displayName),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isEnabled,
+                                        onCheckedChange = { onToggleProvider(descriptor.id) },
+                                        colors = spotifySwitchColors(),
+                                        modifier = Modifier.testTag("provider_switch_${descriptor.id}"),
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = descriptor.catalogueNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            if (descriptor.attributionUrl.isNotBlank()) {
                                 Text(
-                                    text = providerName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = when {
-                                        !isEnabled -> stringResource(R.string.settings_provider_disabled)
-                                        isFallback -> stringResource(R.string.settings_provider_fallback_role)
-                                        else -> stringResource(R.string.settings_provider_primary_role)
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isEnabled) {
-                                        extendedColors.greenTextOrIcon
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
+                                    text = descriptor.attributionNote,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        textDecoration = TextDecoration.Underline,
+                                    ),
+                                    color = extendedColors.greenTextOrIcon.copy(alpha = 0.9f),
+                                    modifier = Modifier
+                                        .clickable { runCatching { uriHandler.openUri(descriptor.attributionUrl) } }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("provider_attribution_${descriptor.id}"),
                                 )
                             }
 
                             if (testOutcome != null) {
                                 val (statusText, statusColor) = when (val res = testOutcome.result) {
-                                    is ProviderResult.Synced ->
-                                        stringResource(R.string.provider_result_synced) to extendedColors.statusGranted
+                                    is ProviderResult.Synced -> {
+                                        val qualityTag = if (res.timingQuality == TimingQuality.WORD) {
+                                            "WORD (real)"
+                                        } else {
+                                            "LINE (est. words)"
+                                        }
+                                        val viaLabel = res.resolvedSourceName
+                                            ?.takeIf { it.isNotBlank() && !it.equals(testOutcome.providerName, ignoreCase = true) }
+                                            ?.let { " · $it" }
+                                            .orEmpty()
+                                        "${stringResource(R.string.provider_result_synced)} · $qualityTag$viaLabel" to extendedColors.statusGranted
+                                    }
                                     is ProviderResult.PlainOnly ->
-                                        stringResource(R.string.provider_result_plain) to extendedColors.statusPending
+                                        "${stringResource(R.string.provider_result_plain)} · PLAIN" to extendedColors.statusPending
                                     ProviderResult.Instrumental ->
                                         stringResource(R.string.provider_result_instrumental) to MaterialTheme.colorScheme.onSurfaceVariant
                                     ProviderResult.NotFound ->
                                         stringResource(R.string.provider_result_not_found) to MaterialTheme.colorScheme.onSurfaceVariant
-                                    is ProviderResult.Error ->
-                                        stringResource(R.string.provider_result_error, res.reason) to extendedColors.error
+                                    is ProviderResult.Error -> {
+                                        if (res.requiresAuth) {
+                                            res.reason to extendedColors.statusPending
+                                        } else {
+                                            stringResource(R.string.provider_result_error, res.reason) to extendedColors.error
+                                        }
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1312,6 +1556,60 @@ private fun LyricsSourcesCard(
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
+
+            HorizontalDivider(color = extendedColors.divider)
+
+            // Unverified / unavailable sources shown honestly without dead switches
+            Text(
+                text = stringResource(R.string.settings_sources_unavailable_header),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LyricsCatalog.unavailableDescriptors.forEach { item ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("provider_unavailable_${item.id}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = item.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = item.timingBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = item.unavailableReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = extendedColors.divider)
+
+            Text(
+                text = stringResource(R.string.settings_sources_attribution),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+            )
         }
     }
 }

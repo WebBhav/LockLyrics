@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.lyrics.LyricsCatalog
 import com.example.data.lyrics.SongOffsetRepository
 import com.example.domain.lyrics.PunctuationMode
 import java.io.IOException
@@ -33,6 +34,12 @@ enum class LyricsStyle {
     FULL_LINES,
 }
 
+enum class LyricsPage {
+    LYRICS,
+    CONSTELLATION,
+    MUSIC_CARD,
+}
+
 data class AppSettings(
     /**
      * Set of allowed music player package names.
@@ -53,9 +60,16 @@ data class AppSettings(
     val lockScreenActivityEnabled: Boolean = true,
     val ongoingNotificationEnabled: Boolean = true,
     val fallbackLyricsEnabled: Boolean = true,
+    val enabledProviders: Set<String> = LyricsCatalog.defaultEnabledIds,
+    val providerOrder: List<String> = LyricsCatalog.defaultOrderIds,
+    val defaultLyricsPage: LyricsPage = LyricsPage.LYRICS,
     val wordsOnScreen: Int = DEFAULT_WORDS_ON_SCREEN,
     val depthDustEnabled: Boolean = true,
     val tiltParallaxEnabled: Boolean = true,
+    val breakMinSeconds: Int = DEFAULT_BREAK_MIN_SECONDS,
+    val breakDiagnosticsEnabled: Boolean = false,
+    val constellationPageEnabled: Boolean = true,
+    val constellationTwinkleEnabled: Boolean = true,
 ) {
     fun isPackageAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false
@@ -76,6 +90,9 @@ data class AppSettings(
         return depthDustEnabled && !isBatterySaverOn
     }
 
+    val breakMinMs: Long
+        get() = breakMinSeconds.coerceIn(MIN_BREAK_SECONDS, MAX_BREAK_SECONDS) * 1_000L
+
     companion object {
         const val DEFAULT_CORNER_RADIUS_DP = 40f
         const val MIN_CORNER_RADIUS_DP = 0f
@@ -83,6 +100,9 @@ data class AppSettings(
         const val DEFAULT_WORDS_ON_SCREEN = 4
         const val MIN_WORDS_ON_SCREEN = 2
         const val MAX_WORDS_ON_SCREEN = 5
+        const val DEFAULT_BREAK_MIN_SECONDS = 10
+        const val MIN_BREAK_SECONDS = 6
+        const val MAX_BREAK_SECONDS = 30
     }
 }
 
@@ -100,9 +120,16 @@ class SettingsRepository(private val context: Context) {
         val LOCK_SCREEN_ACTIVITY_ENABLED = booleanPreferencesKey("lock_screen_activity_enabled")
         val ONGOING_NOTIFICATION_ENABLED = booleanPreferencesKey("ongoing_notification_enabled")
         val FALLBACK_LYRICS_ENABLED = booleanPreferencesKey("fallback_lyrics_enabled")
+        val ENABLED_PROVIDERS = stringSetPreferencesKey("enabled_providers")
+        val PROVIDER_ORDER = stringPreferencesKey("provider_order")
+        val DEFAULT_LYRICS_PAGE = stringPreferencesKey("default_lyrics_page")
         val WORDS_ON_SCREEN = intPreferencesKey("words_on_screen")
         val DEPTH_DUST_ENABLED = booleanPreferencesKey("depth_dust_enabled")
         val TILT_PARALLAX_ENABLED = booleanPreferencesKey("tilt_parallax_enabled")
+        val BREAK_MIN_SECONDS = intPreferencesKey("break_min_seconds")
+        val BREAK_DIAGNOSTICS_ENABLED = booleanPreferencesKey("break_diagnostics_enabled")
+        val CONSTELLATION_PAGE_ENABLED = booleanPreferencesKey("constellation_page_enabled")
+        val CONSTELLATION_TWINKLE_ENABLED = booleanPreferencesKey("constellation_twinkle_enabled")
     }
 
     val settings: Flow<AppSettings> by lazy {
@@ -137,6 +164,17 @@ class SettingsRepository(private val context: Context) {
                     lockScreenActivityEnabled = prefs[Keys.LOCK_SCREEN_ACTIVITY_ENABLED] ?: true,
                     ongoingNotificationEnabled = prefs[Keys.ONGOING_NOTIFICATION_ENABLED] ?: true,
                     fallbackLyricsEnabled = prefs[Keys.FALLBACK_LYRICS_ENABLED] ?: true,
+                    enabledProviders = prefs[Keys.ENABLED_PROVIDERS] ?: LyricsCatalog.defaultEnabledIds,
+                    providerOrder = LyricsCatalog.normalizeOrder(
+                        prefs[Keys.PROVIDER_ORDER]
+                            ?.split(',')
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotEmpty() }
+                            .orEmpty()
+                    ),
+                    defaultLyricsPage = runCatching {
+                        LyricsPage.valueOf(prefs[Keys.DEFAULT_LYRICS_PAGE] ?: LyricsPage.LYRICS.name)
+                    }.getOrDefault(LyricsPage.LYRICS),
                     wordsOnScreen = (prefs[Keys.WORDS_ON_SCREEN]
                         ?: AppSettings.DEFAULT_WORDS_ON_SCREEN)
                         .coerceIn(
@@ -145,6 +183,15 @@ class SettingsRepository(private val context: Context) {
                         ),
                     depthDustEnabled = prefs[Keys.DEPTH_DUST_ENABLED] ?: true,
                     tiltParallaxEnabled = prefs[Keys.TILT_PARALLAX_ENABLED] ?: true,
+                    breakMinSeconds = (prefs[Keys.BREAK_MIN_SECONDS]
+                        ?: AppSettings.DEFAULT_BREAK_MIN_SECONDS)
+                        .coerceIn(
+                            AppSettings.MIN_BREAK_SECONDS,
+                            AppSettings.MAX_BREAK_SECONDS,
+                        ),
+                    breakDiagnosticsEnabled = prefs[Keys.BREAK_DIAGNOSTICS_ENABLED] ?: false,
+                    constellationPageEnabled = prefs[Keys.CONSTELLATION_PAGE_ENABLED] ?: true,
+                    constellationTwinkleEnabled = prefs[Keys.CONSTELLATION_TWINKLE_ENABLED] ?: true,
                 )
             }
     }
@@ -230,6 +277,53 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTiltParallaxEnabled(enabled: Boolean) {
         context.lockLyricsDataStore.edit { prefs ->
             prefs[Keys.TILT_PARALLAX_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEnabledProviders(enabledIds: Set<String>) {
+        val validIds = LyricsCatalog.availableDescriptors.map { it.id }.toSet()
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.ENABLED_PROVIDERS] = enabledIds.intersect(validIds)
+        }
+    }
+
+    suspend fun setProviderOrder(orderIds: List<String>) {
+        val normalized = LyricsCatalog.normalizeOrder(orderIds)
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.PROVIDER_ORDER] = normalized.joinToString(",")
+        }
+    }
+
+    suspend fun setDefaultLyricsPage(page: LyricsPage) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_LYRICS_PAGE] = page.name
+        }
+    }
+
+    suspend fun setBreakMinSeconds(seconds: Int) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.BREAK_MIN_SECONDS] = seconds.coerceIn(
+                AppSettings.MIN_BREAK_SECONDS,
+                AppSettings.MAX_BREAK_SECONDS,
+            )
+        }
+    }
+
+    suspend fun setBreakDiagnosticsEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.BREAK_DIAGNOSTICS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setConstellationPageEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.CONSTELLATION_PAGE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setConstellationTwinkleEnabled(enabled: Boolean) {
+        context.lockLyricsDataStore.edit { prefs ->
+            prefs[Keys.CONSTELLATION_TWINKLE_ENABLED] = enabled
         }
     }
 }

@@ -7,12 +7,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
@@ -85,6 +89,7 @@ import com.example.R
 import com.example.data.lyrics.LyricsResult
 import com.example.data.media.PlaybackCapabilities
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsPage
 import com.example.domain.lyrics.LyricLine
 import com.example.domain.sync.SyncEngine
 import com.example.domain.sync.SyncState
@@ -150,40 +155,87 @@ fun buildWordTimeline(
     for (lineIdx in lines.indices) {
         val line = lines[lineIdx]
         if (WordTimingDistributor.isInstrumentalLine(line.text)) continue
-        val nextLineStart = lines.getOrNull(lineIdx + 1)?.timeMs
-        val lineEnd = WordTimingDistributor.computeLineEndMs(
-            lineText = line.text,
-            lineStartMs = line.timeMs,
-            nextLineStartMs = nextLineStart,
-            trackDurationMs = trackDurationMs,
-        )
-        val words = WordTimingDistributor.distributeWords(
-            lineText = line.text,
-            lineStartMs = line.timeMs,
-            lineEndMs = lineEnd,
-        )
-        for (word in words) {
-            result.add(
-                TimelineWord(
-                    globalIndex = globalIndex++,
-                    lineIndex = lineIdx,
-                    wordIndex = word.index,
-                    text = word.text,
-                    startMs = word.startMs,
-                    endMs = word.endMs,
-                )
+        if (line.words.isNotEmpty()) {
+            val nextLineStart = lines.getOrNull(lineIdx + 1)?.timeMs
+            line.words.forEachIndexed { wordIdx, realWord ->
+                if (realWord.text.isNotBlank()) {
+                    val safeStart = realWord.startMs.coerceAtLeast(0L)
+                    val nextWordStart = line.words.getOrNull(wordIdx + 1)?.startMs
+                    val safeEnd = if (realWord.endMs > safeStart) {
+                        realWord.endMs
+                    } else {
+                        val fallback = safeStart + AutoCardSwitchPolicy.MISSING_WORD_DURATION_MS
+                        when {
+                            nextWordStart != null && nextWordStart > safeStart -> minOf(fallback, nextWordStart)
+                            nextLineStart != null && nextLineStart > safeStart -> minOf(fallback, nextLineStart)
+                            else -> fallback
+                        }
+                    }
+                    result.add(
+                        TimelineWord(
+                            globalIndex = globalIndex++,
+                            lineIndex = lineIdx,
+                            wordIndex = wordIdx,
+                            text = realWord.text,
+                            startMs = safeStart,
+                            endMs = safeEnd,
+                        )
+                    )
+                }
+            }
+        } else {
+            val nextLineStart = lines.getOrNull(lineIdx + 1)?.timeMs
+            val lineEnd = WordTimingDistributor.computeLineEndMs(
+                lineText = line.text,
+                lineStartMs = line.timeMs,
+                nextLineStartMs = nextLineStart,
+                trackDurationMs = trackDurationMs,
             )
+            val words = WordTimingDistributor.distributeWords(
+                lineText = line.text,
+                lineStartMs = line.timeMs,
+                lineEndMs = lineEnd,
+            )
+            for (word in words) {
+                result.add(
+                    TimelineWord(
+                        globalIndex = globalIndex++,
+                        lineIndex = lineIdx,
+                        wordIndex = word.index,
+                        text = word.text,
+                        startMs = word.startMs,
+                        endMs = word.endMs,
+                    )
+                )
+            }
         }
     }
     return result
 }
 
 /**
+ * Resolves the index in [wordTimeline] to display at [positionMs] so lyrics never vanish
+ * between words, at line endings, or during pauses/breaks:
+ * - Returns the most recently started word (`startMs <= positionMs`).
+ * - Before the very first word of a non-empty timeline, returns `0` so the opening words
+ *   stand ready instead of fading in from an empty screen.
+ * - Returns `-1` only when [wordTimeline] is empty.
+ */
+fun resolveCurrentTimelineIndex(
+    wordTimeline: List<TimelineWord>,
+    positionMs: Long,
+): Int {
+    if (wordTimeline.isEmpty()) return -1
+    val idx = wordTimeline.indexOfLast { it.startMs <= positionMs }
+    return if (idx >= 0) idx else 0
+}
+
+/**
  * Pure selector returning the currently active word at index 0 (depth 0) followed by up to
  * [upcomingCount] upcoming words from [wordTimeline].
  * - Continues seamlessly across consecutive lyric lines.
- * - Stops before any instrumental gap exceeding [maxGapMs] (default 4 s) or any skipped
- *   instrumental marker line (`candidate.lineIndex > prev.lineIndex + 1`).
+ * - Stops before any instrumental gap exceeding [maxGapMs] (default 4 s) or, when
+ *   [stopAtSkippedLine] is true, any skipped instrumental marker line.
  * - Returns fewer words when fewer remain before the end of the song or a gap.
  */
 fun visibleWords(
@@ -191,6 +243,7 @@ fun visibleWords(
     upcomingCount: Int,
     wordTimeline: List<TimelineWord>,
     maxGapMs: Long = UPCOMING_MAX_GAP_MS,
+    stopAtSkippedLine: Boolean = true,
 ): List<TimelineWord> {
     if (currentIndex !in wordTimeline.indices) return emptyList()
     val safeUpcoming = upcomingCount.coerceAtLeast(0)
@@ -200,7 +253,7 @@ fun visibleWords(
     var previous = wordTimeline[currentIndex]
     for (step in 1..safeUpcoming) {
         val candidate = wordTimeline.getOrNull(currentIndex + step) ?: break
-        val skippedLine = candidate.lineIndex > previous.lineIndex + 1
+        val skippedLine = stopAtSkippedLine && candidate.lineIndex > previous.lineIndex + 1
         val gapMs = candidate.startMs - previous.endMs
         if (skippedLine || gapMs > maxGapMs) {
             break
@@ -470,6 +523,12 @@ fun KineticLyricsScreen(
     tiltParallaxEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     applySafeDrawingInsets: Boolean = true,
+    defaultPage: LyricsPage = LyricsPage.LYRICS,
+    onDefaultPageChange: ((LyricsPage) -> Unit)? = null,
+    breakMinMs: Long = AutoCardSwitchPolicy.DEFAULT_BREAK_MIN_MS,
+    breakDiagnosticsEnabled: Boolean = false,
+    constellationPageEnabled: Boolean = true,
+    constellationTwinkleEnabled: Boolean = true,
 ) {
     val nowPlaying = syncState.nowPlaying
     val paletteColors = rememberAlbumPaletteColors(nowPlaying.albumArt)
@@ -550,29 +609,107 @@ fun KineticLyricsScreen(
         buildWordTimeline(syncState.lines, nowPlaying.durationMs)
     }
 
-    val timedWords = remember(syncState.lines, activeLineIndex, nowPlaying.durationMs) {
-        val line = syncState.lines.getOrNull(activeLineIndex) ?: return@remember emptyList()
-        val nextLineStart = syncState.lines.getOrNull(activeLineIndex + 1)?.timeMs
-        val lineEnd = WordTimingDistributor.computeLineEndMs(
-            lineText = line.text,
-            lineStartMs = line.timeMs,
-            nextLineStartMs = nextLineStart,
-            trackDurationMs = nowPlaying.durationMs,
-        )
-        WordTimingDistributor.distributeWords(
-            lineText = line.text,
-            lineStartMs = line.timeMs,
-            lineEndMs = lineEnd,
-        )
+    // Track loading duration so fast cache hits never flash the music card
+    var loadingStartElapsedMs by remember { mutableLongStateOf(0L) }
+    var loadingElapsedMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(syncState.lyricsResult, syncState.songKey) {
+        if (syncState.lyricsResult is LyricsResult.Loading) {
+            loadingStartElapsedMs = SystemClock.elapsedRealtime()
+            loadingElapsedMs = 0L
+            while (isActive) {
+                delay(150L)
+                loadingElapsedMs = (SystemClock.elapsedRealtime() - loadingStartElapsedMs).coerceAtLeast(0L)
+            }
+        } else {
+            loadingStartElapsedMs = 0L
+            loadingElapsedMs = 0L
+        }
     }
 
-    val activeWordIndex = remember(timedWords, liveEffectivePositionMs) {
-        WordTimingDistributor.findActiveWordIndex(timedWords, liveEffectivePositionMs)
+    val breakMemoryHolder = remember { BreakMemoryHolder() }
+    val breakDecision = remember(
+        nowPlaying.hasTrack,
+        nowPlaying.isPlaying,
+        syncState.songKey,
+        syncState.offsetMs,
+        syncState.lyricsResult,
+        syncState.lines,
+        liveEffectivePositionMs,
+        activeLineIndex,
+        loadingElapsedMs,
+        breakMinMs,
+    ) {
+        AutoCardSwitchPolicy.breakState(
+            hasTrack = nowPlaying.hasTrack,
+            isPlaying = nowPlaying.isPlaying,
+            songKey = syncState.songKey,
+            offsetMs = syncState.offsetMs,
+            lyricsResult = syncState.lyricsResult,
+            lines = syncState.lines,
+            effectivePositionMs = liveEffectivePositionMs,
+            activeLineIndex = activeLineIndex,
+            loadingElapsedMs = loadingElapsedMs,
+            nowClockMs = SystemClock.elapsedRealtime(),
+            breakMinMs = breakMinMs,
+            memory = breakMemoryHolder.memory,
+        )
+    }
+    SideEffect {
+        breakMemoryHolder.memory = breakDecision.memory
     }
 
-    val hasActiveSyncedWord = syncState.isSynced &&
-        activeLineIndex >= 0 &&
-        activeWordIndex in timedWords.indices
+    val hasRealWordTiming = (syncState.lyricsResult as? LyricsResult.Synced)?.isWordTimingReal == true
+    val pages = remember(hasRealWordTiming, constellationPageEnabled) {
+        availableLyricsPages(
+            hasRealWordTiming = hasRealWordTiming,
+            constellationEnabled = constellationPageEnabled,
+        )
+    }
+    var activePageKind by remember { mutableStateOf(defaultPage) }
+    val initialPageIndex = remember { resolvePagerIndex(defaultPage, pages) }
+    val pagerState = rememberPagerState(initialPage = initialPageIndex, pageCount = { pages.size })
+    val latestOnDefaultPageChange by rememberUpdatedState(onDefaultPageChange)
+    var indicatorVisible by remember { mutableStateOf(true) }
+    var indicatorNonce by remember { mutableIntStateOf(0) }
+    var previousPages by remember { mutableStateOf(pages) }
+
+    LaunchedEffect(pages) {
+        val hadConstellation = LyricsPage.CONSTELLATION in previousPages
+        val hasConstellation = LyricsPage.CONSTELLATION in pages
+        previousPages = pages
+
+        val desiredIndex = resolvePagerIndex(activePageKind, pages)
+        if (activePageKind == LyricsPage.CONSTELLATION && hadConstellation && !hasConstellation) {
+            // Slide back to Lyrics once when the next song has no word timing or Constellation is turned off.
+            pagerState.animateScrollToPage(desiredIndex)
+            activePageKind = LyricsPage.LYRICS
+        } else if (pagerState.currentPage != desiredIndex) {
+            // Keep the user's chosen page by kind (not index) across 2 <-> 3 page changes.
+            pagerState.scrollToPage(desiredIndex)
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        indicatorVisible = true
+        indicatorNonce++
+    }
+
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress) {
+        if (pagerState.isScrollInProgress) return@LaunchedEffect
+        val settledKind = pages.getOrNull(pagerState.settledPage) ?: return@LaunchedEffect
+        val constellationDropped = activePageKind == LyricsPage.CONSTELLATION &&
+            LyricsPage.CONSTELLATION !in pages
+        if (settledKind != activePageKind && !constellationDropped) {
+            activePageKind = settledKind
+            latestOnDefaultPageChange?.invoke(settledKind)
+        }
+    }
+
+    LaunchedEffect(indicatorNonce) {
+        delay(2_200L)
+        indicatorVisible = false
+    }
+
     val showPlainFallback = !syncState.isSynced && syncState.isPlainOnly && nowPlaying.hasTrack
     val showRetryPrompt = !syncState.isSynced &&
         !syncState.isPlainOnly &&
@@ -580,13 +717,11 @@ fun KineticLyricsScreen(
         controlActions.onRetryLyrics != null &&
         (syncState.lyricsResult is LyricsResult.NotFound || syncState.lyricsResult is LyricsResult.Error)
 
-    val currentTimelineIndex = remember(wordTimeline, activeLineIndex, activeWordIndex, hasActiveSyncedWord) {
-        if (!hasActiveSyncedWord) {
+    val currentTimelineIndex = remember(syncState.isSynced, wordTimeline, liveEffectivePositionMs) {
+        if (!syncState.isSynced || wordTimeline.isEmpty()) {
             -1
         } else {
-            wordTimeline.indexOfFirst {
-                it.lineIndex == activeLineIndex && it.wordIndex == activeWordIndex
-            }
+            resolveCurrentTimelineIndex(wordTimeline, liveEffectivePositionMs)
         }
     }
 
@@ -656,7 +791,8 @@ fun KineticLyricsScreen(
                 currentIndex = currentTimelineIndex,
                 upcomingCount = (layout.visibleWordCount - 1).coerceAtLeast(0),
                 wordTimeline = wordTimeline,
-                maxGapMs = UPCOMING_MAX_GAP_MS,
+                maxGapMs = Long.MAX_VALUE,
+                stopAtSkippedLine = false,
             )
         }
 
@@ -735,84 +871,249 @@ fun KineticLyricsScreen(
             }
         }
 
-        // Layer 3: 3D depth word flow, plain lyrics fallback, or unobtrusive Retry prompt
-        when {
-            showPlainFallback -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = plainFallbackAlpha }
-                        .testTag("lyric_region"),
-                ) {
-                    val topPadDp = with(density) {
-                        if (layout.isLandscape) {
-                            insetTopPx.toDp() + 16.dp
-                        } else {
-                            (layout.clockBottomY + 16f * density.density).toDp()
-                        }
-                    }
-                    val startPadDp = with(density) {
-                        if (layout.isLandscape) {
-                            layout.lyricAreaLeftPx.toDp() + 16.dp
-                        } else {
-                            insetLeftPx.toDp() + 24.dp
-                        }
-                    }
-                    val endPadDp = with(density) { insetRightPx.toDp() + 24.dp }
-                    val bottomPadDp = with(density) { insetBottomPx.toDp() + 16.dp }
+        val autoCardAlpha by animateFloatAsState(
+            targetValue = if (breakDecision.shouldShowCard) 1f else 0f,
+            animationSpec = if (breakDecision.isImmediate) {
+                snap()
+            } else {
+                tween(durationMillis = 360, easing = FastOutSlowInEasing)
+            },
+            label = "autoCardAlpha",
+        )
+        val liveCardPosMs = (liveEffectivePositionMs - syncState.offsetMs).coerceAtLeast(0L)
 
-                    KineticPlainFallback(
-                        lines = syncState.plainLines,
+        // Layer 3: Dynamic 2- or 3-page HorizontalPager:
+        // Lyrics -> (Constellation, only for real WORD timing) -> Vinyl Music Card.
+        // Respects landscape right-half bounds and disables swipe while controls/slider are active.
+        val pagerLeftDp = with(density) { if (layout.isLandscape) layout.lyricAreaLeftPx.toDp() else 0.dp }
+        val pagerTopDp = with(density) {
+            if (layout.isLandscape) insetTopPx.toDp() else (layout.clockBottomY + 8f * density.density).toDp()
+        }
+        val pagerEndDp = with(density) { if (layout.isLandscape) insetRightPx.toDp() else 0.dp }
+        val pagerBottomDp = with(density) { insetBottomPx.toDp() }
+        val constellationAreaLeftPx = if (layout.isLandscape) layout.lyricAreaLeftPx else insetLeftPx
+        val constellationAreaTopPx = if (layout.isLandscape) insetTopPx else (layout.clockBottomY + 8f * density.density)
+        val constellationAreaRightPx = (layout.windowWidthPx - insetRightPx).coerceAtLeast(constellationAreaLeftPx + 1f)
+        val constellationAreaBottomPx = (layout.windowHeightPx - insetBottomPx).coerceAtLeast(constellationAreaTopPx + 1f)
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !controlsVisible && !sliderInteracting,
+                key = { idx -> pages.getOrNull(idx)?.name ?: idx.toString() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("lyrics_horizontal_pager"),
+            ) { page ->
+                val pageKind = pages.getOrNull(page) ?: LyricsPage.LYRICS
+                when (pageKind) {
+                    LyricsPage.LYRICS -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Underlying lyrics view fades ONLY while the music card is shown
+                        val lyricsContentAlpha = if (breakDecision.shouldShowCard || autoCardAlpha > 0.01f) {
+                            (1f - autoCardAlpha).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = lyricsContentAlpha },
+                        ) {
+                            when {
+                                showPlainFallback -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { alpha = plainFallbackAlpha }
+                                            .testTag("lyric_region"),
+                                    ) {
+                                        val topPadDp = with(density) {
+                                            if (layout.isLandscape) {
+                                                insetTopPx.toDp() + 16.dp
+                                            } else {
+                                                (layout.clockBottomY + 16f * density.density).toDp()
+                                            }
+                                        }
+                                        val startPadDp = with(density) {
+                                            if (layout.isLandscape) {
+                                                layout.lyricAreaLeftPx.toDp() + 16.dp
+                                            } else {
+                                                insetLeftPx.toDp() + 24.dp
+                                            }
+                                        }
+                                        val endPadDp = with(density) { insetRightPx.toDp() + 24.dp }
+                                        val bottomPadDp = with(density) { insetBottomPx.toDp() + 16.dp }
+
+                                        KineticPlainFallback(
+                                            lines = syncState.plainLines,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(
+                                                    start = startPadDp,
+                                                    top = topPadDp,
+                                                    end = endPadDp,
+                                                    bottom = bottomPadDp,
+                                                ),
+                                        )
+                                    }
+                                }
+
+                                showRetryPrompt -> {
+                                    val retryAction = controlActions.onRetryLyrics
+                                    Layout(
+                                        content = {
+                                            KineticRetryLyricsPrompt(
+                                                lyricsResult = syncState.lyricsResult,
+                                                onRetryLyrics = { retryAction.invoke() },
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("lyric_region"),
+                                    ) { measurables, boxConstraints ->
+                                        val maxW = layout.lyricFitWidthPx.roundToInt().coerceAtLeast(1)
+                                        val placeable = measurables[0].measure(
+                                            Constraints(
+                                                minWidth = 0,
+                                                maxWidth = maxW,
+                                                minHeight = 0,
+                                                maxHeight = boxConstraints.maxHeight,
+                                            )
+                                        )
+                                        val x = (layout.laneCenterX - placeable.width * 0.5f).roundToInt()
+                                        val y = (layout.restY - placeable.height * 0.5f).roundToInt()
+                                        layout(boxConstraints.maxWidth, boxConstraints.maxHeight) {
+                                            placeable.placeRelative(x, y)
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    WordFlow3DStage(
+                                        trackGeneration = trackGeneration,
+                                        offsetMs = syncState.offsetMs,
+                                        isPlaying = nowPlaying.isPlaying,
+                                        visibleWords = visibleGlobalWords,
+                                        layout = layout,
+                                        tiltOffsetState = tiltOffsetState,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (autoCardAlpha > 0.01f) {
+                            MusicCard(
+                                title = nowPlaying.title,
+                                artist = nowPlaying.artist,
+                                albumArt = nowPlaying.albumArt,
+                                positionMs = liveCardPosMs,
+                                durationMs = nowPlaying.durationMs,
+                                isPlaying = nowPlaying.isPlaying,
+                                lyricsResult = syncState.lyricsResult,
+                                onRetryLyrics = controlActions.onRetryLyrics,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        start = pagerLeftDp,
+                                        top = pagerTopDp,
+                                        end = pagerEndDp,
+                                        bottom = pagerBottomDp,
+                                    )
+                                    .graphicsLayer { alpha = autoCardAlpha },
+                            )
+                        }
+                    }
+                    }
+
+                    LyricsPage.CONSTELLATION -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            val constellationAlpha = if (breakDecision.shouldShowCard || autoCardAlpha > 0.01f) {
+                                (1f - autoCardAlpha).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                            ConstellationPage(
+                                songKey = syncState.songKey,
+                                offsetMs = syncState.offsetMs,
+                                lines = syncState.lines,
+                                effectivePositionMs = liveEffectivePositionMs,
+                                isPlaying = nowPlaying.isPlaying,
+                                isActivePage = pages.getOrNull(pagerState.currentPage) == LyricsPage.CONSTELLATION,
+                                twinkleEnabled = constellationTwinkleEnabled,
+                                tiltOffsetState = tiltOffsetState,
+                                areaLeftPx = constellationAreaLeftPx,
+                                areaTopPx = constellationAreaTopPx,
+                                areaRightPx = constellationAreaRightPx,
+                                areaBottomPx = constellationAreaBottomPx,
+                                isLandscape = layout.isLandscape,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = constellationAlpha },
+                            )
+                            if (autoCardAlpha > 0.01f) {
+                                MusicCard(
+                                    title = nowPlaying.title,
+                                    artist = nowPlaying.artist,
+                                    albumArt = nowPlaying.albumArt,
+                                    positionMs = liveCardPosMs,
+                                    durationMs = nowPlaying.durationMs,
+                                    isPlaying = nowPlaying.isPlaying,
+                                    lyricsResult = syncState.lyricsResult,
+                                    onRetryLyrics = controlActions.onRetryLyrics,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(
+                                            start = pagerLeftDp,
+                                            top = pagerTopDp,
+                                            end = pagerEndDp,
+                                            bottom = pagerBottomDp,
+                                        )
+                                        .graphicsLayer { alpha = autoCardAlpha },
+                                )
+                            }
+                        }
+                    }
+
+                    LyricsPage.MUSIC_CARD -> {
+                    MusicCard(
+                        title = nowPlaying.title,
+                        artist = nowPlaying.artist,
+                        albumArt = nowPlaying.albumArt,
+                        positionMs = liveCardPosMs,
+                        durationMs = nowPlaying.durationMs,
+                        isPlaying = nowPlaying.isPlaying,
+                        lyricsResult = syncState.lyricsResult,
+                        onRetryLyrics = controlActions.onRetryLyrics,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
-                                start = startPadDp,
-                                top = topPadDp,
-                                end = endPadDp,
-                                bottom = bottomPadDp,
+                                start = pagerLeftDp,
+                                top = pagerTopDp,
+                                end = pagerEndDp,
+                                bottom = pagerBottomDp,
                             ),
                     )
-                }
-            }
-
-            showRetryPrompt -> {
-                val retryAction = controlActions.onRetryLyrics
-                Layout(
-                    content = {
-                        KineticRetryLyricsPrompt(
-                            lyricsResult = syncState.lyricsResult,
-                            onRetryLyrics = { retryAction.invoke() },
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("lyric_region"),
-                ) { measurables, boxConstraints ->
-                    val maxW = layout.lyricFitWidthPx.roundToInt().coerceAtLeast(1)
-                    val placeable = measurables[0].measure(
-                        Constraints(
-                            minWidth = 0,
-                            maxWidth = maxW,
-                            minHeight = 0,
-                            maxHeight = boxConstraints.maxHeight,
-                        )
-                    )
-                    val x = (layout.laneCenterX - placeable.width * 0.5f).roundToInt()
-                    val y = (layout.restY - placeable.height * 0.5f).roundToInt()
-                    layout(boxConstraints.maxWidth, boxConstraints.maxHeight) {
-                        placeable.placeRelative(x, y)
                     }
                 }
             }
 
-            else -> {
-                WordFlow3DStage(
-                    trackGeneration = trackGeneration,
-                    offsetMs = syncState.offsetMs,
-                    isPlaying = nowPlaying.isPlaying,
-                    visibleWords = visibleGlobalWords,
-                    layout = layout,
-                    tiltOffsetState = tiltOffsetState,
+            // Brief subtle pager indicator centered inside the active lyric area
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = pagerLeftDp,
+                        end = pagerEndDp,
+                        bottom = pagerBottomDp + 14.dp,
+                    ),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                LyricsPageIndicator(
+                    currentPage = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+                    pageCount = pages.size,
+                    visible = indicatorVisible && !controlsVisible,
+                    contentDesc = stringResource(R.string.cd_lyrics_page_indicator, pagerState.currentPage + 1, pages.size),
                 )
             }
         }
@@ -832,6 +1133,21 @@ fun KineticLyricsScreen(
             applySafeDrawingInsets = applySafeDrawingInsets,
         )
 
+        // Optional Break diagnostics overlay (Settings → Advanced, off by default)
+        if (breakDiagnosticsEnabled) {
+            val diagTopDp = with(density) { insetTopPx.toDp() + 8.dp }
+            val diagStartDp = with(density) { insetLeftPx.toDp() + 12.dp }
+            BreakDiagnosticsOverlay(
+                gapMs = breakDecision.currentGapMs,
+                thresholdMs = breakDecision.thresholdMs,
+                decisionLabel = breakDecision.decisionLabel,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = diagStartDp, top = diagTopDp)
+                    .zIndex(20f),
+            )
+        }
+
         // Top layer: Full-screen physical-edge glow outside all padding and windowInsetsPadding
         EdgeFlashOverlay(
             enabled = edgeGlowEnabled,
@@ -840,6 +1156,46 @@ fun KineticLyricsScreen(
             cornerRadiusDp = cornerRadiusDp,
             tintColor = paletteColors.tintWhite,
         )
+    }
+}
+
+private class BreakMemoryHolder {
+    var memory: BreakMemory = BreakMemory()
+}
+
+@Composable
+private fun BreakDiagnosticsOverlay(
+    gapMs: Long,
+    thresholdMs: Long,
+    decisionLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val gapSec = String.format(Locale.US, "%.1fs", gapMs / 1000f)
+    val threshSec = String.format(Locale.US, "%.0fs", thresholdMs / 1000f)
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color.Black.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+        modifier = modifier.testTag("break_diagnostics_overlay"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "Break · gap $gapSec / $threshSec",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = PlusJakartaFontFamily,
+            )
+            Text(
+                text = decisionLabel,
+                color = Color.White.copy(alpha = 0.80f),
+                fontSize = 10.sp,
+                fontFamily = PlusJakartaFontFamily,
+            )
+        }
     }
 }
 
@@ -1151,8 +1507,10 @@ private fun WordFlow3DElement(
     val arrivalScaleAnim = remember { Animatable(1f) }
     var useArrivalSpring by remember { mutableStateOf(false) }
     var arrivalPunchInitialized by remember { mutableStateOf(false) }
+    val startFullyOpaque = item.transitionMode == WordTransitionMode.SNAP ||
+        (item.role is FlowWordRole.Active && item.role.depth <= 1)
     val enterFadeAnim = remember {
-        Animatable(if (item.transitionMode == WordTransitionMode.SNAP) 1f else 0f)
+        Animatable(if (startFullyOpaque) 1f else 0f)
     }
     val exitProgressAnim = remember { Animatable(0f) }
     val gapFadeAnim = remember { Animatable(1f) }

@@ -11,6 +11,8 @@
     <string name="notif_channel_live_desc">Shows the current and next lyric line on the lock screen and notification shade while music plays.</string>
     <string name="notif_channel_fullscreen_name">Lock-Screen Lyrics Launch</string>
     <string name="notif_channel_fullscreen_desc">Displays full-screen time-synced lyrics over the lock screen when music plays.</string>
+    <string name="notif_channel_launch_name">LockLyrics launch</string>
+    <string name="notif_channel_launch_desc">Used only for the full-screen-intent fallback when launching LockLyrics over the lock screen.</string>
     <string name="notif_action_stop">Stop</string>
     <string name="notif_action_previous">Previous</string>
     <string name="notif_action_play">Play</string>
@@ -34,7 +36,7 @@
     <string name="settings_subtitle">Customize lock-screen display modes, visual effects, per-song timing, and allowed music players.</string>
     <string name="settings_section_lockscreen">Lock-Screen Display</string>
     <string name="settings_mode_fullscreen_title">Full-Screen Lock-Screen Lyrics</string>
-    <string name="settings_mode_fullscreen_desc">Show centered live lyrics over the lock screen without unlocking and keep the display awake while playing.</string>
+    <string name="settings_mode_fullscreen_desc">Tap the ongoing notification to open centered live lyrics over the lock screen without unlocking and keep the display awake while playing.</string>
     <string name="settings_fsi_warning">Allow Full-Screen Intent on Android 14+ so lyrics open automatically over the lock screen.</string>
     <string name="action_preview_lockscreen">Preview Lock-Screen View</string>
     <string name="settings_lyrics_style">Lyrics style</string>
@@ -62,8 +64,12 @@
     <string name="settings_corner_radius">Edge Glow Corner Radius</string>
     <string name="settings_corner_radius_desc">Match your display\'s physical corner curve for the glowing border arc.</string>
     <string name="cd_open_settings">Open LockLyrics settings</string>
-    <string name="settings_mode_notification_title">Ongoing Lock-Screen Notification</string>
+    <string name="settings_mode_notification_title">Lyric notification on the lock screen</string>
     <string name="settings_mode_notification_desc">Display current &amp; next lyric lines with media controls on a public lock-screen notification.</string>
+    <string name="settings_break_delay_title">Show the music card after a break of</string>
+    <string name="settings_break_delay_desc">Only long intros and gaps between lines trigger the music card (6 s to 30 s, default 10 s).</string>
+    <string name="settings_break_diagnostics_title">Break diagnostics</string>
+    <string name="settings_break_diagnostics_desc">Draw a small overlay on the lock-screen view showing current gap length, threshold, and card decision.</string>
 
     <string name="settings_section_advanced">Advanced</string>
     <string name="settings_advanced_subtitle">Lyrics sources and diagnostics</string>
@@ -196,4 +202,45 @@
     <string name="intro_word_lock">Lock</string>
     <string name="intro_word_lyrics">Lyrics</string>
     <string name="cd_launch_intro_skip">Skip startup animation</string>
+
+    <string name="settings_sources_priority_hint">Validated word-timed lyrics are preferred over line-synced or plain results. Order breaks ties within the same timing quality.</string>
+    <string name="settings_active_source_summary">Current track source: %1$s%2$s</string>
+    <string name="settings_timing_word_real">Timing: WORD (real provider timestamps)</string>
+    <string name="settings_timing_word_estimated">Timing: WORD (estimated)</string>
+    <string name="settings_timing_line_estimated">Timing: LINE (words estimated evenly)</string>
+    <string name="settings_sources_unavailable_header">Unavailable / pending verification</string>
+    <string name="settings_sources_attribution">Sources: LyricsPlus (Apache-2.0 protocol, public mirrors), lrc.red (https://lrc.red), BetterLyrics (https://docs.betterlyrics.org/), BiniLyrics (compatible lookup redirecting to lrc.red), LRCLIB (https://lrclib.net), LRCMux (https://lrcmux.dev). Lyric copyrights remain with their respective rights holders.</string>
+    <string name="settings_source_credit_link">Credit: %1$s (%2$s)</string>
+    <string name="cd_move_provider_up">Move %1$s up in priority</string>
+    <string name="cd_move_provider_down">Move %1$s down in priority</string>
+    <string name="cd_music_card_album_art">Vinyl label album art</string>
+    <string name="music_card_loading">Finding synced lyrics…</string>
+    <string name="music_card_instrumental">Instrumental track</string>
+    <string name="music_card_not_found">No lyrics for this song</string>
+    <string name="music_card_error">Lyrics lookup failed</string>
+    <string name="cd_lyrics_page_indicator">Page %1$d of %2$d</string>
+    <string name="settings_lockscreen_policy_note">On Android 14+, full-screen intents may be restricted unless allowed in system settings. LockLyrics never wakes the screen when you lock your phone and keeps the ongoing lyric notification as a backup.</string>
+    <string name="setup_default_lockscreen_title">Lock screen is default</string>
+    <string name="setup_default_lockscreen_ready">Auto-start, service, notifications, overlay, and battery are all ready.</string>
+    <string name="setup_default_lockscreen_pending">Fix the items below so LockLyrics appears over the lock screen automatically.</string>
+    <string name="setup_fix_auto_start">Auto-start is off</string>
+    <string name="setup_fix_auto_start_action">Enable auto-start</string>
+    <string name="setup_fix_service">Lyrics service is not running</string>
+    <string name="setup_fix_service_action">Start service</string>
+    <string name="setup_fix_notifications">Notifications are disabled</string>
+    <string name="setup_fix_notifications_action">Fix notifications</string>
+    <string name="setup_fix_overlay">Display over other apps is not granted</string>
+    <string name="setup_fix_overlay_action">Allow overlay</string>
+    <string name="setup_fix_battery">Battery optimization is restricting LockLyrics</string>
+    <string name="setup_fix_battery_action">Set unrestricted</string>
+    <string name="setup_last_auto_start_line">Last auto-start: %1$s</string>
+    <string name="setup_lyric_notification_line">Lyric notification: %1$s</string>
+    <string name="setup_test_lockscreen_button">Test lock-screen start</string>
+    <string name="setup_test_lockscreen_countdown">Starting in %1$d s… lock your phone</string>
+    <string name="settings_constellation_page_title">Constellation page</string>
+    <string name="settings_constellation_page_desc">Show the star-map lyric page when the current song has real word timings.</string>
+    <string name="constellation_page_auto">Auto</string>
+    <string name="constellation_page_off">Off</string>
+    <string name="settings_constellation_twinkle_title">Constellation twinkle</string>
+    <string name="settings_constellation_twinkle_desc">Slowly twinkle the background stars on the Constellation page.</string>
 </resources>

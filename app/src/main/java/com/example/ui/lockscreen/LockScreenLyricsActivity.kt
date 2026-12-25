@@ -1,6 +1,9 @@
 package com.example.ui.lockscreen
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -14,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -24,29 +28,51 @@ import androidx.lifecycle.lifecycleScope
 import com.example.LockLyricsApp
 import com.example.MainActivity
 import com.example.data.settings.AppSettings
+import com.example.data.settings.LyricsPage
 import com.example.data.settings.LyricsStyle
 import com.example.data.settings.ThemeMode
 import com.example.domain.sync.LyricLineNavigator
+import com.example.service.LyricsForegroundService
 import com.example.service.LyricsNotificationHelper
 import com.example.ui.lyrics.KineticLyricsScreen
 import com.example.ui.lyrics.LyricsControlActions
 import com.example.ui.lyrics.LyricsScreen
 import com.example.ui.theme.LockLyricsTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Full-screen time-synced lyrics displayed over the lock screen without dismissing the keyguard.
- * Supports Word by word (default) and Full lines via DataStore, tap-to-reveal music controls,
- * per-song offset adjustment, rotating edge glow, and seamless portrait/landscape rotation.
- * Keeps the screen awake while music is actively playing and allows normal screen sleep when paused.
+ * Full-screen time-synced lyrics displayed over the lock screen without dismissing the keyguard
+ * and without turning on/waking the screen. Finishes on unlock (ACTION_USER_PRESENT) or after
+ * 60 s without playback.
  */
 class LockScreenLyricsActivity : ComponentActivity() {
+
+    private var isUnlockReceiverRegistered = false
+    private var launchedFromAutoStart by mutableStateOf(false)
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                LyricsForegroundService.cancelLaunchNotification(this@LockScreenLyricsActivity)
+                finish()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        launchedFromAutoStart = intent?.getBooleanExtra(
+            LyricsNotificationHelper.EXTRA_FROM_AUTO_START,
+            false,
+        ) == true
+
         configureShowWhenLocked()
         configureEdgeToEdgeWindow()
+        registerUnlockReceiver()
+        // Dismiss only the transient FSI launch notification; never touch the ongoing lyric notification.
+        LyricsForegroundService.cancelLaunchNotification(this)
 
         val container = (application as LockLyricsApp).container
         val powerManager = getSystemService(PowerManager::class.java)
@@ -57,24 +83,30 @@ class LockScreenLyricsActivity : ComponentActivity() {
             val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(
                 initialValue = AppSettings(),
             )
-            var isBatterySaverOn by remember { mutableStateOf(powerManager.isPowerSaveMode) }
+            var isBatterySaverOn by remember { mutableStateOf(powerManager?.isPowerSaveMode == true) }
 
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-                isBatterySaverOn = powerManager.isPowerSaveMode
+                isBatterySaverOn = powerManager?.isPowerSaveMode == true
+                LyricsForegroundService.cancelLaunchNotification(this@LockScreenLyricsActivity)
                 hideSystemBars()
             }
 
-            // Keep screen on ONLY while actively playing
+            // Keep screen on ONLY while actively playing, and finish after 60 s without playback.
             LaunchedEffect(syncState.nowPlaying.isPlaying) {
                 if (syncState.nowPlaying.isPlaying) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    delay(IDLE_FINISH_TIMEOUT_MS)
+                    if (!container.syncEngine.syncState.value.nowPlaying.isPlaying) {
+                        finish()
+                    }
                 }
             }
 
             val edgeGlowActive = settings.isEdgeGlowActive(isBatterySaverOn)
             val depthDustActive = settings.isDepthDustActive(isBatterySaverOn)
+            val initialPage = if (launchedFromAutoStart) LyricsPage.LYRICS else settings.defaultLyricsPage
             val controlActions = remember(syncState, container) {
                 LyricsControlActions(
                     onPlayPause = {
@@ -162,6 +194,16 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             wordsOnScreen = settings.wordsOnScreen,
                             depthDustEnabled = depthDustActive,
                             tiltParallaxEnabled = settings.tiltParallaxEnabled,
+                            defaultPage = initialPage,
+                            onDefaultPageChange = { page ->
+                                lifecycleScope.launch {
+                                    container.settingsRepository.setDefaultLyricsPage(page)
+                                }
+                            },
+                            breakMinMs = settings.breakMinMs,
+                            breakDiagnosticsEnabled = settings.breakDiagnosticsEnabled,
+                            constellationPageEnabled = settings.constellationPageEnabled,
+                            constellationTwinkleEnabled = settings.constellationTwinkleEnabled,
                         )
                     }
 
@@ -175,6 +217,12 @@ class LockScreenLyricsActivity : ComponentActivity() {
                             edgeGlowEnabled = edgeGlowActive,
                             cornerRadiusDp = settings.cornerRadiusDp,
                             tapToRevealControls = true,
+                            defaultPage = initialPage,
+                            onDefaultPageChange = { page ->
+                                lifecycleScope.launch {
+                                    container.settingsRepository.setDefaultLyricsPage(page)
+                                }
+                            },
                         )
                     }
                 }
@@ -182,6 +230,15 @@ class LockScreenLyricsActivity : ComponentActivity() {
         }
 
         hideSystemBars()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(LyricsNotificationHelper.EXTRA_FROM_AUTO_START, false)) {
+            launchedFromAutoStart = true
+        }
+        LyricsForegroundService.cancelLaunchNotification(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -192,8 +249,30 @@ class LockScreenLyricsActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterUnlockReceiver()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onDestroy()
+    }
+
+    private fun registerUnlockReceiver() {
+        if (isUnlockReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                unlockReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            isUnlockReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterUnlockReceiver() {
+        if (!isUnlockReceiverRegistered) return
+        runCatching {
+            unregisterReceiver(unlockReceiver)
+        }
+        isUnlockReceiverRegistered = false
     }
 
     private fun openAppSettings() {
@@ -201,7 +280,7 @@ class LockScreenLyricsActivity : ComponentActivity() {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(LyricsNotificationHelper.EXTRA_OPEN_SETTINGS, true)
         }
-        startActivity(intent)
+        runCatching { startActivity(intent) }
         finish()
     }
 
@@ -238,16 +317,16 @@ class LockScreenLyricsActivity : ComponentActivity() {
     }
 
     private fun configureShowWhenLocked() {
-        // Explicitly do NOT dismiss keyguard; only render above lock screen and turn screen on.
+        // Explicitly do NOT dismiss keyguard and do NOT turn on/wake the screen on lock.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
-            setTurnScreenOn(true)
         } else {
             @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
+    }
+
+    companion object {
+        private const val IDLE_FINISH_TIMEOUT_MS = 60_000L
     }
 }

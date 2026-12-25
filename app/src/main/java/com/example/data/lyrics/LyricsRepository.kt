@@ -3,9 +3,12 @@ package com.example.data.lyrics
 import com.example.data.local.LyricsCacheEntity
 import com.example.data.local.LyricsDao
 import com.example.data.network.LrcLibApi
-import com.example.domain.lyrics.LrcParser
+import com.example.domain.lyrics.EnhancedLrcParser
 import com.example.domain.lyrics.LyricLine
+import com.example.domain.lyrics.LyricsFormat
+import com.example.domain.lyrics.TimingQuality
 import com.example.domain.lyrics.TitleCleaner
+import com.example.domain.lyrics.TrackMatcher
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,7 +27,12 @@ sealed interface LyricsResult {
         val rawLrc: String,
         val fromCache: Boolean,
         val sourceName: String = "",
-    ) : LyricsResult
+        val timingQuality: TimingQuality = TimingQuality.LINE,
+        val format: LyricsFormat = LyricsFormat.LRC,
+    ) : LyricsResult {
+        val isWordTimingReal: Boolean
+            get() = timingQuality == TimingQuality.WORD && lines.any { it.words.isNotEmpty() }
+    }
 
     data class Plain(
         val lines: List<String>,
@@ -48,16 +56,42 @@ data class ProviderTestOutcome(
     val providerName: String,
     val result: ProviderResult,
     val elapsedMs: Long,
+    val providerId: String = providerName.lowercase(),
+    val timingQuality: TimingQuality = result.toTimingQuality(),
+    val isWordTimingReal: Boolean = timingQuality == TimingQuality.WORD,
 )
 
+private fun ProviderResult.toTimingQuality(): TimingQuality = when (this) {
+    is ProviderResult.Synced -> timingQuality
+    is ProviderResult.PlainOnly -> TimingQuality.PLAIN
+    else -> TimingQuality.NONE
+}
+
 class LyricsRepository(
-    private val primaryProvider: LyricsProvider,
-    private val fallbackProvider: LyricsProvider? = null,
+    private val providers: List<LyricsProvider>,
     private val dao: LyricsDao,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val providerTimeoutMs: Long = DEFAULT_PROVIDER_TIMEOUT_MS,
 ) {
+
+    /**
+     * Two-provider constructor kept for backwards compatibility with existing callers/tests.
+     */
+    constructor(
+        primaryProvider: LyricsProvider,
+        fallbackProvider: LyricsProvider? = null,
+        dao: LyricsDao,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        clockMs: () -> Long = System::currentTimeMillis,
+        providerTimeoutMs: Long = DEFAULT_PROVIDER_TIMEOUT_MS,
+    ) : this(
+        providers = listOfNotNull(primaryProvider, fallbackProvider),
+        dao = dao,
+        ioDispatcher = ioDispatcher,
+        clockMs = clockMs,
+        providerTimeoutMs = providerTimeoutMs,
+    )
 
     /**
      * Convenience constructor kept for callers/tests supplying a single [LrcLibApi].
@@ -68,8 +102,7 @@ class LyricsRepository(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         clockMs: () -> Long = System::currentTimeMillis,
     ) : this(
-        primaryProvider = LrclibProvider(api),
-        fallbackProvider = null,
+        providers = listOf(LrclibProvider(api)),
         dao = dao,
         ioDispatcher = ioDispatcher,
         clockMs = clockMs,
@@ -78,7 +111,10 @@ class LyricsRepository(
     val cachedCount: Flow<Int> = dao.observeCount()
 
     val configuredProviderNames: List<String>
-        get() = listOfNotNull(primaryProvider.name, fallbackProvider?.name)
+        get() = providers.map { it.name }
+
+    val configuredProviders: List<LyricsProvider>
+        get() = providers
 
     suspend fun getLyrics(
         title: String,
@@ -87,6 +123,9 @@ class LyricsRepository(
         durationMs: Long = 0L,
         fallbackEnabled: Boolean = true,
         forceRefresh: Boolean = false,
+        isrc: String = "",
+        enabledProviderIds: Set<String>? = null,
+        providerOrder: List<String>? = null,
     ): LyricsResult = withContext(ioDispatcher) {
         if (title.isBlank()) return@withContext LyricsResult.Idle
 
@@ -117,45 +156,84 @@ class LyricsRepository(
             cleanArtist = cleaned.artist,
             album = cleaned.album,
             durationSec = durationSec,
+            isrc = isrc.trim(),
         )
 
-        val activeProviders = if (fallbackEnabled && fallbackProvider != null) {
-            listOf(primaryProvider, fallbackProvider)
-        } else {
-            listOf(primaryProvider)
+        val activeProviders = resolveActiveProviders(
+            fallbackEnabled = fallbackEnabled,
+            enabledProviderIds = enabledProviderIds,
+            providerOrder = providerOrder,
+        )
+        if (activeProviders.isEmpty()) {
+            return@withContext LyricsResult.Error("No lyric providers are enabled")
         }
 
+        var bestSynced: CandidateSynced? = null
         var bestPlainText: String? = null
-        var bestPlainProvider: String = ""
+        var bestPlainProvider = ""
         var instrumentalProvider: String? = null
         var sawNotFound = false
         var lastErrorReason: String? = null
 
-        for (provider in activeProviders) {
+        for (index in activeProviders.indices) {
+            val provider = activeProviders[index]
+            // Once we have a LINE match, skip remaining providers that cannot deliver WORD timing
+            if (bestSynced != null &&
+                bestSynced.timingQuality == TimingQuality.LINE &&
+                !provider.supportsWordTiming
+            ) {
+                continue
+            }
+
             val outcome = fetchFromProviderSafely(provider, query)
             when (outcome) {
                 is ProviderResult.Synced -> {
-                    val parsed = LrcParser.parse(outcome.lrcText)
-                    if (parsed.isNotEmpty()) {
-                        val entity = LyricsCacheEntity(
-                            cacheKey = cacheKey,
-                            title = cleaned.title,
-                            artist = cleaned.artist,
-                            durationSec = durationSec,
-                            syncedLyrics = outcome.lrcText,
-                            plainLyrics = bestPlainText,
-                            instrumental = false,
-                            isNotFound = false,
-                            fetchedAtMs = clockMs(),
-                            providerName = provider.name,
+                    val parsedLines = if (outcome.parsedLines.isNotEmpty()) {
+                        TrackMatcher.validateAndNormalizeLines(outcome.parsedLines)
+                    } else {
+                        val parsed = EnhancedLrcParser.parse(outcome.lrcText)
+                        TrackMatcher.validateAndNormalizeLines(parsed.lines)
+                    }
+                    if (parsedLines.isNotEmpty()) {
+                        val detectedQuality = TrackMatcher.detectTimingQuality(parsedLines)
+                        val effectiveQuality = if (outcome.timingQuality == TimingQuality.WORD && detectedQuality == TimingQuality.WORD) {
+                            TimingQuality.WORD
+                        } else {
+                            detectedQuality
+                        }
+                        val effectiveFormat = if (effectiveQuality == TimingQuality.WORD) {
+                            if (outcome.format == LyricsFormat.TTML) LyricsFormat.TTML else LyricsFormat.ENHANCED_LRC
+                        } else {
+                            outcome.format.takeUnless { it == LyricsFormat.PLAIN } ?: LyricsFormat.LRC
+                        }
+                        val serializedLrc = if (effectiveQuality == TimingQuality.WORD &&
+                            !EnhancedLrcParser.containsEnhancedWordTags(outcome.lrcText)
+                        ) {
+                            EnhancedLrcParser.encode(parsedLines)
+                        } else {
+                            outcome.lrcText
+                        }
+                        val resolvedName = outcome.resolvedSourceName?.takeIf { it.isNotBlank() } ?: provider.name
+                        val candidate = CandidateSynced(
+                            lines = parsedLines,
+                            rawLrc = serializedLrc,
+                            providerName = resolvedName,
+                            timingQuality = effectiveQuality,
+                            format = effectiveFormat,
                         )
-                        dao.upsert(entity)
-                        return@withContext LyricsResult.Synced(
-                            lines = parsed,
-                            rawLrc = outcome.lrcText,
-                            fromCache = false,
-                            sourceName = provider.name,
-                        )
+                        if (bestSynced == null || candidate.timingQuality.rank > bestSynced.timingQuality.rank) {
+                            bestSynced = candidate
+                        }
+                        // Return immediately on validated WORD timing; otherwise check remaining word-capable providers
+                        if (bestSynced.timingQuality == TimingQuality.WORD) {
+                            break
+                        }
+                        val hasRemainingWordCapable = activeProviders
+                            .drop(index + 1)
+                            .any { it.supportsWordTiming }
+                        if (!hasRemainingWordCapable) {
+                            break
+                        }
                     } else {
                         sawNotFound = true
                     }
@@ -184,7 +262,32 @@ class LyricsRepository(
             }
         }
 
-        // No provider returned synced lyrics — fall back to plain lyrics if any provider had them
+        if (bestSynced != null) {
+            val entity = LyricsCacheEntity(
+                cacheKey = cacheKey,
+                title = cleaned.title,
+                artist = cleaned.artist,
+                durationSec = durationSec,
+                syncedLyrics = bestSynced.rawLrc,
+                plainLyrics = bestPlainText,
+                instrumental = false,
+                isNotFound = false,
+                fetchedAtMs = clockMs(),
+                providerName = bestSynced.providerName,
+                timingQuality = bestSynced.timingQuality.name,
+                format = bestSynced.format.name,
+            )
+            dao.upsert(entity)
+            return@withContext LyricsResult.Synced(
+                lines = bestSynced.lines,
+                rawLrc = bestSynced.rawLrc,
+                fromCache = false,
+                sourceName = bestSynced.providerName,
+                timingQuality = bestSynced.timingQuality,
+                format = bestSynced.format,
+            )
+        }
+
         if (!bestPlainText.isNullOrBlank()) {
             val plainLines = bestPlainText
                 .lineSequence()
@@ -203,6 +306,8 @@ class LyricsRepository(
                     isNotFound = false,
                     fetchedAtMs = clockMs(),
                     providerName = bestPlainProvider,
+                    timingQuality = TimingQuality.PLAIN.name,
+                    format = LyricsFormat.PLAIN.name,
                 )
                 dao.upsert(entity)
                 return@withContext LyricsResult.Plain(
@@ -214,7 +319,6 @@ class LyricsRepository(
             }
         }
 
-        // Instrumental result from any provider
         if (instrumentalProvider != null) {
             val entity = LyricsCacheEntity(
                 cacheKey = cacheKey,
@@ -227,6 +331,8 @@ class LyricsRepository(
                 isNotFound = true,
                 fetchedAtMs = clockMs(),
                 providerName = instrumentalProvider,
+                timingQuality = TimingQuality.NONE.name,
+                format = LyricsFormat.PLAIN.name,
             )
             dao.upsert(entity)
             return@withContext LyricsResult.NotFound(
@@ -236,8 +342,8 @@ class LyricsRepository(
             )
         }
 
-        // Cache 24h NotFound marker only when we didn't fail purely due to errors
-        if (sawNotFound) {
+        // Never negative-cache a track when any provider hit 401/auth, 429/rate-limit, timeout, or network error
+        if (sawNotFound && lastErrorReason == null) {
             val entity = LyricsCacheEntity(
                 cacheKey = cacheKey,
                 title = cleaned.title,
@@ -249,8 +355,18 @@ class LyricsRepository(
                 isNotFound = true,
                 fetchedAtMs = clockMs(),
                 providerName = "",
+                timingQuality = TimingQuality.NONE.name,
+                format = LyricsFormat.PLAIN.name,
             )
             dao.upsert(entity)
+            return@withContext LyricsResult.NotFound(
+                instrumental = false,
+                fromCache = false,
+                sourceName = "",
+            )
+        }
+
+        if (sawNotFound && lastErrorReason != null) {
             return@withContext LyricsResult.NotFound(
                 instrumental = false,
                 fromCache = false,
@@ -261,9 +377,6 @@ class LyricsRepository(
         LyricsResult.Error(lastErrorReason ?: "Could not reach lyrics providers")
     }
 
-    /**
-     * Removes only the cached entry for a specific track so the next fetch hits the providers.
-     */
     suspend fun clearTrackCache(
         title: String,
         artist: String,
@@ -281,15 +394,13 @@ class LyricsRepository(
         dao.deleteByKey(cacheKey)
     }
 
-    /**
-     * Tests every configured provider independently for the given track (bypassing cache)
-     * and returns each provider's result and elapsed time in milliseconds.
-     */
     suspend fun testProviders(
         title: String,
         artist: String,
         album: String = "",
         durationMs: Long = 0L,
+        isrc: String = "",
+        providerOrder: List<String>? = null,
     ): List<ProviderTestOutcome> = withContext(ioDispatcher) {
         if (title.isBlank()) return@withContext emptyList()
         val cleaned = TitleCleaner.clean(title = title, artist = artist, album = album)
@@ -299,22 +410,55 @@ class LyricsRepository(
             cleanArtist = cleaned.artist,
             album = cleaned.album,
             durationSec = durationSec,
+            isrc = isrc.trim(),
         )
-        val providers = listOfNotNull(primaryProvider, fallbackProvider)
-        providers.map { provider ->
+        val ordered = orderProviders(providers, providerOrder)
+        ordered.map { provider ->
             val startMs = clockMs()
             val result = fetchFromProviderSafely(provider, query)
             val elapsedMs = (clockMs() - startMs).coerceAtLeast(0L)
             ProviderTestOutcome(
                 providerName = provider.name,
+                providerId = provider.id,
                 result = result,
                 elapsedMs = elapsedMs,
+                timingQuality = result.toTimingQuality(),
+                isWordTimingReal = result is ProviderResult.Synced && result.timingQuality == TimingQuality.WORD,
             )
         }
     }
 
     suspend fun clearCache() = withContext(ioDispatcher) {
         dao.clearAll()
+    }
+
+    private fun resolveActiveProviders(
+        fallbackEnabled: Boolean,
+        enabledProviderIds: Set<String>?,
+        providerOrder: List<String>?,
+    ): List<LyricsProvider> {
+        val ordered = orderProviders(providers, providerOrder)
+        if (enabledProviderIds != null) {
+            return ordered.filter { provider ->
+                provider.id in enabledProviderIds ||
+                    (provider.id != LyricsProviderIds.LRCLIB && fallbackEnabled && provider.id in enabledProviderIds)
+            }
+        }
+        return if (fallbackEnabled) ordered else ordered.take(1)
+    }
+
+    private fun orderProviders(
+        source: List<LyricsProvider>,
+        providerOrder: List<String>?,
+    ): List<LyricsProvider> {
+        if (providerOrder.isNullOrEmpty()) return source
+        val rankMap = providerOrder.withIndex().associate { (idx, id) -> id.lowercase() to idx }
+        return source.withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<LyricsProvider>> { rankMap[it.value.id.lowercase()] ?: Int.MAX_VALUE }
+                    .thenBy { it.index }
+            )
+            .map { it.value }
     }
 
     private suspend fun fetchFromProviderSafely(
@@ -336,13 +480,29 @@ class LyricsRepository(
 
     private fun LyricsCacheEntity.toLyricsResult(fromCache: Boolean): LyricsResult {
         if (!syncedLyrics.isNullOrBlank()) {
-            val parsed = LrcParser.parse(syncedLyrics)
-            if (parsed.isNotEmpty()) {
+            val parsed = EnhancedLrcParser.parse(syncedLyrics)
+            val validated = TrackMatcher.validateAndNormalizeLines(parsed.lines)
+            if (validated.isNotEmpty()) {
+                val detected = TrackMatcher.detectTimingQuality(validated)
+                val stored = TimingQuality.fromStored(timingQuality)
+                val effectiveQuality = if (detected == TimingQuality.WORD || stored == TimingQuality.WORD && detected == TimingQuality.WORD) {
+                    TimingQuality.WORD
+                } else {
+                    detected
+                }
+                val effectiveFormat = if (effectiveQuality == TimingQuality.WORD) {
+                    LyricsFormat.fromStored(format).takeUnless { it == LyricsFormat.LRC || it == LyricsFormat.PLAIN }
+                        ?: LyricsFormat.ENHANCED_LRC
+                } else {
+                    LyricsFormat.fromStored(format).takeUnless { it == LyricsFormat.PLAIN } ?: LyricsFormat.LRC
+                }
                 return LyricsResult.Synced(
-                    lines = parsed,
+                    lines = validated,
                     rawLrc = syncedLyrics,
                     fromCache = fromCache,
                     sourceName = providerName,
+                    timingQuality = effectiveQuality,
+                    format = effectiveFormat,
                 )
             }
         }
@@ -369,6 +529,14 @@ class LyricsRepository(
             sourceName = providerName,
         )
     }
+
+    private data class CandidateSynced(
+        val lines: List<LyricLine>,
+        val rawLrc: String,
+        val providerName: String,
+        val timingQuality: TimingQuality,
+        val format: LyricsFormat,
+    )
 
     companion object {
         const val MAX_DURATION_TOLERANCE_SEC = LrclibProvider.MAX_DURATION_TOLERANCE_SEC
